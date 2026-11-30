@@ -921,6 +921,7 @@ mod tests {
         let gaps = build_catalog_with(&project, &gap_source()).expect("gaps should validate");
         assert_eq!(entities.grid_size(), 18);
         assert_eq!(entities.len(), 23);
+        assert_eq!(gaps.len(), entities.len(), "zip would hide a missing level");
         let sorted = |d: &RoomDef| {
             let mut v = d.doors.clone();
             v.sort_unstable_by_key(|d| (d.dir as u8, d.local_pos.x, d.local_pos.y, d.width));

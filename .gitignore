@@ -2,7 +2,6 @@
 .envrc
 shell.nix
 /.direnv
-/assets/rooms
 CLAUDE.md
 /docs
 /.claude
@@ -15,3 +14,8 @@ result
 /DESIGN.md
 /ARCHITECTURE.md
 /HANDOFF.md
+
+# Art that permits use but not redistribution (e.g. Maaot, Elthen) stays
+# local; see AGENTS.md "Assets". Guard the names it has been kept under.
+/assets/**/maaot_*
+/assets/**/elthen_*
