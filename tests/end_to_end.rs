@@ -320,3 +320,66 @@ fn fixed_spawn_budget_caps_tiles_per_frame() {
     }
     assert_eq!(app.world().resource::<SpawnRate>().tiles_per_frame, BUDGET);
 }
+
+#[derive(Resource, Default)]
+struct Pairs {
+    spawned: Vec<(RoomId, TilePos, Entity)>,
+    despawned: Vec<(RoomId, TilePos, Entity)>,
+}
+
+fn record_pairs(
+    mut spawned: MessageReader<RoomSpawned>,
+    mut despawned: MessageReader<RoomDespawned>,
+    mut pairs: ResMut<Pairs>,
+) {
+    for e in spawned.read() {
+        pairs.spawned.push((e.room, e.at, e.entity));
+    }
+    for e in despawned.read() {
+        pairs.despawned.push((e.room, e.at, e.entity));
+    }
+}
+
+/// `RoomDespawned` names the same instance its `RoomSpawned` did: same
+/// room, same origin, same root entity.
+#[test]
+fn room_despawned_pairs_with_room_spawned() {
+    let mut app = headless_app(GeneratorPlugin::new(MAP, 800.0).with_seed(21));
+    app.init_resource::<Pairs>().add_systems(Last, record_pairs);
+    for _ in 0..20_000 {
+        app.update();
+        if !app.world().resource::<Pairs>().spawned.is_empty() {
+            break;
+        }
+    }
+    for _ in 0..60 {
+        app.update();
+    }
+    // Every room announced so far is live (the anchor never moves, so
+    // nothing has been culled); Regenerate must report each exactly once.
+    let mut live = app.world().resource::<Pairs>().spawned.clone();
+    assert!(
+        app.world().resource::<Pairs>().despawned.is_empty(),
+        "a still anchor culled something"
+    );
+    app.world_mut().write_message(Regenerate { seed: Some(22) });
+    for _ in 0..5 {
+        app.update();
+    }
+    let pairs = app.world().resource::<Pairs>();
+    assert!(!pairs.despawned.is_empty(), "Regenerate despawned nothing");
+    for gone in &pairs.despawned {
+        assert!(
+            pairs.spawned.contains(gone),
+            "{gone:?} was despawned but never spawned"
+        );
+    }
+    let mut gone = pairs.despawned.clone();
+    let key = |p: &(RoomId, TilePos, Entity)| p.2;
+    live.sort_by_key(key);
+    gone.sort_by_key(key);
+    assert_eq!(
+        gone, live,
+        "Regenerate must despawn every announced room exactly once"
+    );
+}

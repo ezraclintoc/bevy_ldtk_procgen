@@ -43,14 +43,29 @@ pub struct RoomSpawned {
 }
 
 /// A room's entities were removed, by culling or by a [`Regenerate`].
+/// Sent only for rooms whose [`RoomSpawned`] was sent: one culled or
+/// regenerated away before its level content finished spawning is removed
+/// silently. The two pair one to one: every `RoomSpawned` is eventually
+/// followed by exactly one `RoomDespawned` with the same `entity`, unless
+/// the room is still alive. [`RoomPlaced`] has no despawn counterpart; key
+/// Layout-level state on the Layout, not on that message.
 ///
 /// The Layout is unchanged by culling, so a room reported
 /// here can come back with [`RoomSpawned`]; only `Regenerate` makes a
 /// placement disappear for good.
+///
+/// Carries the same fields as [`RoomSpawned`], so the two pair up: `at`
+/// says *which* placed instance left (two placements of one catalog room
+/// share a `room`), and `entity` is the root that was despawned, for
+/// cleaning up anything keyed by it.
 #[derive(Message, Debug, Clone, Copy)]
 pub struct RoomDespawned {
     /// Which catalog entry was removed.
     pub room: RoomId,
+    /// The placement's origin in tiles, as in [`RoomSpawned::at`].
+    pub at: TilePos,
+    /// The room's root entity, now despawned.
+    pub entity: Entity,
 }
 
 /// The catalog could not be built, or `StartRoom` matched nothing. Generation

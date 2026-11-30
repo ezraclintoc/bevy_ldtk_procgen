@@ -112,7 +112,7 @@
 //! |---|---|---|
 //! | [`RoomPlaced`] | out | A room joined the Layout. |
 //! | [`RoomSpawned`] | out | Its entities exist; carries the root `Entity`. |
-//! | [`RoomDespawned`] | out | Culled; the Layout is unchanged. |
+//! | [`RoomDespawned`] | out | A spawned room's entities were removed (culled: Layout unchanged; or by `Regenerate`). Pairs one to one with `RoomSpawned`. |
 //! | [`DoorAbandoned`] | out | A door can't be filled (weights excluded every room that fits); wall it off. |
 //! | [`GenerationSettled`] | out | Nothing left to place around the anchors, until they move. |
 //! | [`GenerationFailed`] | out | The project couldn't be loaded; every error names its level. |
