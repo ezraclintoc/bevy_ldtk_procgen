@@ -173,6 +173,18 @@ impl Layout {
     /// Point -> room lookup, via the
     /// spatial index rather than a full scan.
     pub fn room_at(&self, catalog: &Catalog, pos: TilePos) -> Option<RoomId> {
+        self.placement_at(catalog, pos).map(|(_, p)| p.room)
+    }
+
+    /// Point -> placement lookup: which placed room's footprint holds `pos`,
+    /// with its id and origin. [`Layout::room_at`] says which catalog room
+    /// that is; this also says which *instance*, which is what per-room game
+    /// state is keyed by.
+    pub fn placement_at(
+        &self,
+        catalog: &Catalog,
+        pos: TilePos,
+    ) -> Option<(PlacementId, &Placement)> {
         let point = TileRect {
             min: pos,
             size: TileSize {
@@ -187,7 +199,7 @@ impl Layout {
                 min: placement.origin,
                 size: def.size,
             };
-            rect.contains(pos).then_some(placement.room)
+            rect.contains(pos).then_some((id, placement))
         })
     }
 

@@ -123,17 +123,34 @@ fn headless_app(plugin: GeneratorPlugin) -> App {
 
 const MAP: &str = "tiny-dungeon/ezraclintoc_kenney-tiny-dungeon_16px_notileset.ldtk";
 
+/// Updates `app` until its first room is placed, then `extra` more frames.
+///
+/// Loading the project takes wall-clock time on the asset task pool, not a
+/// number of frames, so a fixed frame count is a flake on a busy machine: it
+/// can run out before the catalog exists.
+fn run_until_placed(app: &mut App, extra: u32) {
+    let mut after = 0;
+    for _ in 0..20_000 {
+        app.update();
+        if app.world().resource::<LayoutRes>().placed_count() > 0 {
+            after += 1;
+            if after >= extra {
+                return;
+            }
+        }
+    }
+    panic!("nothing was placed in 20000 frames");
+}
+
 #[test]
 fn streaming_generation_runs_end_to_end() {
     let mut app = headless_app(GeneratorPlugin::new(MAP, 800.0).with_seed(1234));
     app.init_resource::<Observed>()
         .add_systems(Update, (record_events, move_anchor));
 
-    // Plenty of frames for: load (a few), catalog build, start room, then
-    // streaming fills and spawns (throttled per frame by design).
-    for _ in 0..300 {
-        app.update();
-    }
+    // Streaming fills and spawns are throttled per frame by design; give
+    // them plenty once loading is done.
+    run_until_placed(&mut app, 300);
 
     // All mutable world access ends here — every `Res` borrow below is
     // taken afterward, so they can't overlap.
@@ -305,9 +322,7 @@ fn fixed_spawn_budget_caps_tiles_per_frame() {
     );
     app.init_resource::<SpawnedPerFrame>()
         .add_systems(Last, record_spawn_area);
-    for _ in 0..300 {
-        app.update();
-    }
+    run_until_placed(&mut app, 300);
     let frames = &app.world().resource::<SpawnedPerFrame>().0;
     let total: usize = frames.iter().map(Vec::len).sum();
     assert!(total > 20, "rooms must keep spawning, got {total}");
@@ -319,4 +334,171 @@ fn fixed_spawn_budget_caps_tiles_per_frame() {
         );
     }
     assert_eq!(app.world().resource::<SpawnRate>().tiles_per_frame, BUDGET);
+}
+
+/// `with_max_rooms(max, CountBy::All)` is a ceiling on the whole Layout,
+/// start room included. The start room is placed outside the door loop, so
+/// it must still be counted toward the ceiling; a fresh dungeon whose first
+/// frame placed `max` rooms *after* the start room overshot by one.
+#[test]
+fn max_rooms_ceiling_counts_the_start_room() {
+    for max in [3, 8, 20] {
+        // A generation ring far wider than the dungeon can grow, so the
+        // ceiling, not the radius, is what stops it.
+        let mut app = headless_app(
+            GeneratorPlugin::new(MAP, 4000.0)
+                .with_seed(1234)
+                .with_max_rooms(max, CountBy::All),
+        );
+        // The whole bounded dungeon is placed within a few frames of the
+        // start room: the ring covers it and the budget is 64 rooms a frame.
+        run_until_placed(&mut app, 30);
+        let placed = app.world().resource::<LayoutRes>().placed_count();
+        // Exact, not `<=`: on this map and seed the ceiling binds, so an
+        // undershoot (say, the start room counted twice) is a bug too.
+        assert_eq!(placed, max, "with_max_rooms({max}) placed {placed} rooms");
+    }
+}
+
+/// `MaxRooms` is live: raising it grows a dungeon that had settled at the
+/// old ceiling, and the new total is exact.
+#[test]
+fn raising_the_room_ceiling_grows_a_settled_dungeon() {
+    let mut app = headless_app(
+        GeneratorPlugin::new(MAP, 4000.0)
+            .with_seed(1234)
+            .with_max_rooms(4, CountBy::All),
+    );
+    run_until_placed(&mut app, 30);
+    assert_eq!(app.world().resource::<LayoutRes>().placed_count(), 4);
+
+    app.world_mut().resource_mut::<MaxRooms>().0 = Some((12, CountBy::All));
+    for _ in 0..30 {
+        app.update();
+    }
+    assert_eq!(app.world().resource::<LayoutRes>().placed_count(), 12);
+
+    // Lowering it never removes anything: the Layout only grows.
+    app.world_mut().resource_mut::<MaxRooms>().0 = Some((2, CountBy::All));
+    for _ in 0..10 {
+        app.update();
+    }
+    assert_eq!(app.world().resource::<LayoutRes>().placed_count(), 12);
+}
+
+/// `GenerationStart` is read when a dungeon begins, so changing it and then
+/// regenerating starts the new dungeon from the named room.
+#[test]
+fn generation_start_applies_on_regenerate() {
+    let mut app = headless_app(
+        GeneratorPlugin::new(MAP, 800.0)
+            .with_seed(1234)
+            .with_start(StartRoom::Named("Room_Spawn_1".into())),
+    );
+    run_until_placed(&mut app, 5);
+    let first_room = |app: &App| {
+        let layout = app.world().resource::<LayoutRes>();
+        let catalog = app.world().resource::<CatalogRes>();
+        let (_, first) = layout.iter().next().expect("a start room");
+        catalog
+            .get(first.room)
+            .expect("a catalog room")
+            .identifier
+            .clone()
+    };
+    assert_eq!(first_room(&app), "Room_Spawn_1");
+
+    app.world_mut().resource_mut::<GenerationStart>().0 = StartRoom::Named("Room_Spawn_3".into());
+    app.world_mut().write_message(Regenerate { seed: Some(7) });
+    for _ in 0..10 {
+        app.update();
+    }
+    assert_eq!(first_room(&app), "Room_Spawn_3");
+}
+
+/// `placement_at` finds the instance under a tile, consistently with
+/// `room_at`, and `RoomId::index` is catalog order.
+#[test]
+fn placement_at_and_room_index_agree_with_the_layout() {
+    let mut app = headless_app(GeneratorPlugin::new(MAP, 800.0).with_seed(99));
+    run_until_placed(&mut app, 20);
+    let layout = app.world().resource::<LayoutRes>();
+    let catalog = app.world().resource::<CatalogRes>();
+    assert!(layout.placed_count() > 3);
+    for (id, placement) in layout.iter() {
+        let def = catalog.get(placement.room).expect("placed room");
+        let corner = placement.origin;
+        let (found, at) = layout
+            .placement_at(catalog, corner)
+            .expect("its own corner");
+        assert_eq!(found, id);
+        assert_eq!(at.origin, placement.origin);
+        assert_eq!(layout.room_at(catalog, corner), Some(placement.room));
+        assert_eq!(
+            catalog.iter().nth(placement.room.index()).map(|d| &d.iid),
+            Some(&def.iid)
+        );
+        assert_eq!(layout.iter().nth(id.index()).map(|(i, _)| i), Some(id));
+        // Half-open: the far corner's last tile is inside, the next is not
+        // (unless a neighbour starts there, which must then be another id).
+        let last = TilePos {
+            x: corner.x + def.size.width as i32 - 1,
+            y: corner.y + def.size.height as i32 - 1,
+        };
+        assert_eq!(layout.placement_at(catalog, last).map(|(i, _)| i), Some(id));
+        let past = TilePos {
+            x: corner.x + def.size.width as i32,
+            y: corner.y,
+        };
+        assert_ne!(layout.placement_at(catalog, past).map(|(i, _)| i), Some(id));
+    }
+    let nowhere = TilePos {
+        x: 1_000_000,
+        y: 1_000_000,
+    };
+    assert!(layout.placement_at(catalog, nowhere).is_none());
+}
+
+/// A start room that matches nothing fails generation; fixing it and
+/// sending `Regenerate` recovers without restarting the app.
+#[test]
+fn a_bad_generation_start_recovers_on_regenerate() {
+    let mut app = headless_app(GeneratorPlugin::new(MAP, 800.0).with_seed(3));
+    run_until_placed(&mut app, 2);
+    let state = |app: &App| *app.world().resource::<State<GenerationState>>().get();
+
+    app.world_mut().resource_mut::<GenerationStart>().0 = StartRoom::Named("No such room".into());
+    app.world_mut().write_message(Regenerate { seed: None });
+    for _ in 0..5 {
+        app.update();
+    }
+    assert_eq!(state(&app), GenerationState::Failed);
+    assert_eq!(app.world().resource::<LayoutRes>().placed_count(), 0);
+
+    app.world_mut().resource_mut::<GenerationStart>().0 = StartRoom::Any;
+    app.world_mut().write_message(Regenerate { seed: None });
+    for _ in 0..10 {
+        app.update();
+    }
+    assert_eq!(state(&app), GenerationState::Ready);
+    assert!(app.world().resource::<LayoutRes>().placed_count() > 0);
+}
+
+/// Switching what the ceiling counts recounts progress from the Layout:
+/// `CountBy::Tag` for a tag nothing carries has made no progress, so the
+/// dungeon keeps growing past the old `All` ceiling.
+#[test]
+fn changing_count_by_recounts_progress() {
+    let mut app = headless_app(
+        GeneratorPlugin::new(MAP, 800.0)
+            .with_seed(11)
+            .with_max_rooms(3, CountBy::All),
+    );
+    run_until_placed(&mut app, 30);
+    assert_eq!(app.world().resource::<LayoutRes>().placed_count(), 3);
+    app.world_mut().resource_mut::<MaxRooms>().0 = Some((3, CountBy::Tag("untagged".into())));
+    for _ in 0..30 {
+        app.update();
+    }
+    assert!(app.world().resource::<LayoutRes>().placed_count() > 3);
 }

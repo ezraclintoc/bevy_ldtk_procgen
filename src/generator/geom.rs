@@ -5,9 +5,38 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RoomId(pub(crate) u32);
 
-/// Same `pub(crate)` reasoning as `RoomId`.
+impl RoomId {
+    /// This room's position in the catalog: [`Catalog::iter`] order, and the
+    /// index of its entry in a [`RoomWeights`] table. Read-only, so ids still
+    /// can't be forged.
+    ///
+    /// [`Catalog::iter`]: crate::prelude::Catalog::iter
+    /// [`RoomWeights`]: crate::prelude::RoomWeights
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// One placement in the current Layout. Same `pub(crate)` reasoning as
+/// `RoomId`.
+///
+/// Ids are only meaningful within one dungeon: [`Regenerate`] starts a new
+/// Layout and numbers its placements from 0 again, so game state keyed by
+/// `PlacementId` must be cleared when you send it.
+///
+/// [`Regenerate`]: crate::prelude::Regenerate
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PlacementId(pub(crate) u32);
+
+impl PlacementId {
+    /// This placement's position in [`Layout::iter`]: placements are numbered
+    /// in the order they were made, from 0.
+    ///
+    /// [`Layout::iter`]: crate::prelude::Layout::iter
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
 
 /// Handle for one entry in `Layout`'s open-door set. Stable across
 /// insert/remove of *other* doors — a tombstoned-slot design (not
