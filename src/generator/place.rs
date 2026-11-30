@@ -180,19 +180,70 @@ fn door_connections(
     out
 }
 
+/// A weight as sampling sees it: NaN and negatives weigh nothing.
+fn usable(w: f32) -> f32 {
+    if w > 0.0 { w } else { 0.0 }
+}
+
+/// Weighted pick of an index, `None` when nothing has positive weight.
+///
+/// Weights come from consumer tables and so can be anything an `f32` can
+/// hold. For ordinary finite weights this draws exactly as it always has, so
+/// seeds keep reproducing; an infinite weight, or a sum that overflows, goes
+/// to `sample_unbounded` instead of reaching `random_range` as a non-finite
+/// range, which panics.
 fn sample_weighted<R: RngExt>(rng: &mut R, weights: &[f32]) -> Option<usize> {
-    let total: f32 = weights.iter().sum();
+    let total: f32 = weights.iter().copied().map(usable).sum();
+    if !total.is_finite() {
+        return sample_unbounded(rng, weights);
+    }
     if total <= 0.0 {
         return None;
     }
-    let mut draw = rng.random_range(0.0..total);
+    pick(weights, rng.random_range(0.0..total))
+}
+
+/// The entry `draw` lands on, walking the weights in order. Rounding can
+/// carry `draw` past the last positive weight; that one is the fallback,
+/// never a zero-weight entry after it.
+fn pick(weights: &[f32], mut draw: f32) -> Option<usize> {
+    let mut last_positive = None;
     for (i, &w) in weights.iter().enumerate() {
+        let w = usable(w);
+        if w <= 0.0 {
+            continue;
+        }
         if draw < w {
             return Some(i);
         }
         draw -= w;
+        last_positive = Some(i);
     }
-    weights.len().checked_sub(1)
+    last_positive
+}
+
+/// `sample_weighted` for weights whose sum isn't finite. Infinite weights
+/// dominate every finite one and tie with each other, so the pick is uniform
+/// among them; with none, the sum merely overflowed, so the weights are
+/// scaled down by their maximum (keeping their ratios) and sampled normally.
+fn sample_unbounded<R: RngExt>(rng: &mut R, weights: &[f32]) -> Option<usize> {
+    let infinite: Vec<usize> = weights
+        .iter()
+        .enumerate()
+        .filter(|&(_, &w)| w.is_infinite() && w > 0.0)
+        .map(|(i, _)| i)
+        .collect();
+    if !infinite.is_empty() {
+        return infinite.get(rng.random_range(0..infinite.len())).copied();
+    }
+    let max = weights.iter().copied().map(usable).fold(0.0, f32::max);
+    if !max.is_finite() || max <= 0.0 {
+        return None;
+    }
+    let scaled: Vec<f32> = weights.iter().map(|&w| usable(w) / max).collect();
+    // Each scaled weight is at most 1, so this sum is finite and the
+    // recursion is one level deep.
+    sample_weighted(rng, &scaled)
 }
 
 /// Attempts to fill one open door: weight every eligible candidate by its
@@ -642,6 +693,81 @@ mod tests {
             placed_footprint, target,
             "the candidate's own N-door footprint must land exactly on the target tile"
         );
+    }
+
+    /// A consumer's weight table is arbitrary `f32`s. Infinite weights, or
+    /// finite ones whose sum overflows, used to reach `rand`'s
+    /// `random_range` as a non-finite range, which panics.
+    #[test]
+    fn sample_weighted_survives_infinite_and_overflowing_weights() {
+        let mut rng = SmallRng::seed_from_u64(7);
+        for _ in 0..200 {
+            let pick = sample_weighted(&mut rng, &[1.0, f32::INFINITY, 0.0, f32::INFINITY]);
+            assert!(
+                matches!(pick, Some(1 | 3)),
+                "an infinite weight dominates: {pick:?}"
+            );
+            let pick = sample_weighted(&mut rng, &[f32::MAX, 0.0, f32::MAX]);
+            assert!(matches!(pick, Some(0 | 2)), "overflowing sum: {pick:?}");
+            let pick = sample_weighted(&mut rng, &[f32::NAN, 1.0]);
+            assert_eq!(pick, Some(1), "NaN weighs nothing");
+        }
+        assert_eq!(sample_weighted(&mut rng, &[f32::NAN, 0.0]), None);
+        assert_eq!(sample_weighted(&mut rng, &[]), None);
+    }
+
+    /// Rounding can leave the draw past every positive weight; the fallback
+    /// must still land on a positive one, never on a zero-weight tail entry
+    /// (zero means "never pick this"). Driven with the largest draw
+    /// `random_range(0.0..total)` can return, on a table where that draw runs
+    /// off the end.
+    #[test]
+    fn the_largest_draw_never_picks_a_zero_weight() {
+        let weights = [
+            0.712_822_2,
+            0.841_156_7,
+            0.687_694_9,
+            0.344_012_26,
+            0.404_937_15,
+            0.0,
+        ];
+        let total: f32 = weights.iter().sum();
+        let draw = total * (1.0 - f32::EPSILON);
+        // The case is real: subtracting every positive weight in order
+        // leaves the draw at or past zero, i.e. it ran off the end.
+        let mut rest = draw;
+        for w in weights {
+            rest -= w;
+        }
+        assert!(rest >= 0.0, "this table no longer overruns: {rest}");
+        assert_eq!(pick(&weights, draw), Some(4));
+        assert_eq!(pick(&[0.0, 0.0], 0.5), None);
+    }
+
+    #[test]
+    fn an_infinite_table_weight_does_not_panic_placement() {
+        let catalog = load_catalog();
+        let table = vec![f32::INFINITY; catalog.len()];
+        let params = WeightParams {
+            table: Some(&table),
+            ..WeightParams::default()
+        };
+        let mut layout = Layout::default();
+        let mut rng = SmallRng::seed_from_u64(9);
+        place_start_room(
+            &mut layout,
+            &catalog,
+            &StartRoom::Any,
+            TilePos::default(),
+            &mut rng,
+            params,
+        )
+        .expect("start room");
+        let doors: Vec<OpenDoorId> = layout.open_doors().map(|(id, _)| id).collect();
+        for door_id in doors {
+            attempt_door(&mut layout, &catalog, door_id, &mut rng, params);
+        }
+        assert!(layout.placed_count() > 1);
     }
 
     #[test]
