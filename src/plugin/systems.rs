@@ -228,23 +228,35 @@ pub(crate) fn enforce_ldtk_settings(world: &mut World) {
     };
 }
 
+/// How far from the origin, in tiles, an anchor is followed: 2^28, about
+/// 4.3 billion px at a 16 px grid. Beyond it the anchor is treated as being
+/// at the limit, so the tile maths around it has headroom to never overflow.
+const ANCHOR_LIMIT: f32 = 268_435_456.0;
+
 /// Anchor positions in y-up tile coordinates, position-sorted — never
 /// entity order: entity IDs depend on spawn order and are reused.
 /// The distances both systems compute
 /// from this are commutative over the set and don't need the order; the
-/// start-room bootstrap picks *one* anchor and does.
+/// start-room bootstrap picks *one* anchor and does. Non-finite anchors are
+/// left out; far ones are clamped to [`ANCHOR_LIMIT`].
 fn anchor_tiles(
     anchors: &Query<&GlobalTransform, With<GenerationAnchor>>,
     grid_size: f32,
 ) -> Vec<TilePos> {
     let mut tiles: Vec<TilePos> = anchors
         .iter()
-        .map(|t| {
+        .filter_map(|t| {
             let px = t.translation().truncate();
-            TilePos {
-                x: (px.x / grid_size).floor() as i32,
-                y: (px.y / grid_size).floor() as i32,
-            }
+            // `as` would saturate an off-the-map anchor to i32::MIN/MAX, where
+            // every rect around it overflows; NaN would become tile 0.
+            px.is_finite().then(|| TilePos {
+                x: (px.x / grid_size)
+                    .floor()
+                    .clamp(-ANCHOR_LIMIT, ANCHOR_LIMIT) as i32,
+                y: (px.y / grid_size)
+                    .floor()
+                    .clamp(-ANCHOR_LIMIT, ANCHOR_LIMIT) as i32,
+            })
         })
         .collect();
     tiles.sort_by_key(|p| (p.x, p.y));
@@ -312,8 +324,8 @@ fn doors_by_distance(
         let nearest = anchors
             .iter()
             .map(|a| {
-                let dx = (a.x - pos.x) as f32;
-                let dy = (a.y - pos.y) as f32;
+                let dx = (i64::from(a.x) - i64::from(pos.x)) as f32;
+                let dy = (i64::from(a.y) - i64::from(pos.y)) as f32;
                 (dx * dx + dy * dy).sqrt()
             })
             .fold(f32::INFINITY, f32::min);
@@ -1130,8 +1142,8 @@ mod tests {
             .open_doors()
             .filter_map(|(id, door)| {
                 let pos = open_door_pos(&layout, &catalog, *door)?;
-                let dx = (anchor.x - pos.x) as f32;
-                let dy = (anchor.y - pos.y) as f32;
+                let dx = (i64::from(anchor.x) - i64::from(pos.x)) as f32;
+                let dy = (i64::from(anchor.y) - i64::from(pos.y)) as f32;
                 Some((id, (dx * dx + dy * dy).sqrt()))
             })
             .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap())

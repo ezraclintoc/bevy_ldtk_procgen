@@ -561,10 +561,11 @@ pub(crate) fn place_start_room<R: RngExt>(
         return Err(no_match());
     };
 
-    let origin = TilePos {
-        x: anchor.x - (def.size.width as i32) / 2,
-        y: anchor.y - (def.size.height as i32) / 2,
-    };
+    let origin = anchor
+        - TilePos {
+            x: (def.size.width / 2) as i32,
+            y: (def.size.height / 2) as i32,
+        };
 
     // The Layout is empty here, so nothing can overlap and no door can be
     // connected — the start room opens all of its own doors. `commit`'s
@@ -584,6 +585,41 @@ mod tests {
     use crate::generator::catalog::build_catalog;
     use crate::generator::geom::{TileSize, overlaps};
     use crate::generator::layout::open_door_dir;
+
+    #[test]
+    fn a_start_room_at_the_edge_of_i32_does_not_overflow() {
+        let catalog = load_catalog();
+        for anchor in [
+            TilePos {
+                x: i32::MIN,
+                y: i32::MIN,
+            },
+            TilePos {
+                x: i32::MAX,
+                y: i32::MAX,
+            },
+        ] {
+            let mut layout = Layout::default();
+            let mut rng = SmallRng::seed_from_u64(1);
+            place_start_room(
+                &mut layout,
+                &catalog,
+                &StartRoom::Any,
+                anchor,
+                &mut rng,
+                WeightParams::default(),
+            )
+            .unwrap();
+            let edge = TileRect {
+                min: anchor,
+                size: TileSize {
+                    width: 1,
+                    height: 1,
+                },
+            };
+            let _ = layout.nearby(edge);
+        }
+    }
 
     fn load_catalog() -> Catalog {
         let path = concat!(

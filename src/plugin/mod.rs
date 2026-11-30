@@ -38,6 +38,14 @@ pub struct LayoutRes(pub Layout);
 ///
 /// There is no camera fallback on purpose: attach it to a player, a camera, or
 /// a scripted focus point, and generation follows whichever you chose.
+///
+/// An anchor whose position isn't finite is ignored; if no usable anchor
+/// remains, generation idles (and reports [`GenerationSettled`]). One
+/// farther than 2^28 tiles from the origin (2^28 × the project's grid size,
+/// in px) is followed only as far as that. Under
+/// [`GenerationOrder::FromOrigin`], generation fills everything out to the
+/// furthest point an anchor has ever been, so even one frame of a far-flung
+/// anchor commits it to filling that whole disc.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct GenerationAnchor;
 
