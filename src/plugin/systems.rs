@@ -439,6 +439,9 @@ pub(crate) fn generate(
             Ok(placement_id) => {
                 placed_this_frame += 1;
                 if let Some(placement) = layout.get(placement_id) {
+                    // The start room is a placement like any other: it counts
+                    // toward the ceiling, tag quotas and depth gates.
+                    record_placement(&mut counters.0, &catalog, &config.max_rooms, placement.room);
                     placed_events.write(RoomPlaced {
                         room: placement.room,
                         at: placement.origin,
@@ -546,19 +549,7 @@ pub(crate) fn generate(
                     // happened, before the next door weights against them —
                     // per-placement factors would otherwise read stale
                     // within a single frame (DESIGN.md §9, engine side).
-                    if let Some(def) = catalog.get(placement.room) {
-                        let tag_count = catalog.tag_count();
-                        counters.record(
-                            tag_count,
-                            |i| {
-                                u16::try_from(i)
-                                    .ok()
-                                    .map(TagId)
-                                    .is_some_and(|id| def.bool_tag(id))
-                            },
-                            progresses(&config.max_rooms, &catalog, def),
-                        );
-                    }
+                    record_placement(&mut counters.0, &catalog, &config.max_rooms, placement.room);
                     placed_events.write(RoomPlaced {
                         room: placement.room,
                         at: placement.origin,
@@ -598,6 +589,30 @@ fn progress_ceiling(max: &Option<(usize, CountBy)>, catalog: &Catalog) -> Option
             catalog.tag_id(name).map(|_| *max)
         }
     }
+}
+
+/// Records one committed placement in the counters. Every placement goes
+/// through here, the start room included, so the ceiling, `tag_max` and
+/// `tag_min_depth` all see the same count the Layout holds.
+fn record_placement(
+    counters: &mut PlacementCounters,
+    catalog: &Catalog,
+    max_rooms: &Option<(usize, CountBy)>,
+    room: RoomId,
+) {
+    let Some(def) = catalog.get(room) else {
+        return;
+    };
+    counters.record(
+        catalog.tag_count(),
+        |i| {
+            u16::try_from(i)
+                .ok()
+                .map(TagId)
+                .is_some_and(|id| def.bool_tag(id))
+        },
+        progresses(max_rooms, catalog, def),
+    );
 }
 
 /// Whether one committed placement counts toward progress (the ceiling and

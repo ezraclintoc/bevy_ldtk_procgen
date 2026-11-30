@@ -123,17 +123,34 @@ fn headless_app(plugin: GeneratorPlugin) -> App {
 
 const MAP: &str = "ezraclintoc_kenney-tiny-dungeon_16px_notileset.ldtk";
 
+/// Updates `app` until its first room is placed, then `extra` more frames.
+///
+/// Loading the project takes wall-clock time on the asset task pool, not a
+/// number of frames, so a fixed frame count is a flake on a busy machine: it
+/// can run out before the catalog exists.
+fn run_until_placed(app: &mut App, extra: u32) {
+    let mut after = 0;
+    for _ in 0..20_000 {
+        app.update();
+        if app.world().resource::<LayoutRes>().placed_count() > 0 {
+            after += 1;
+            if after >= extra {
+                return;
+            }
+        }
+    }
+    panic!("nothing was placed in 20000 frames");
+}
+
 #[test]
 fn streaming_generation_runs_end_to_end() {
     let mut app = headless_app(GeneratorPlugin::new(MAP, 800.0).with_seed(1234));
     app.init_resource::<Observed>()
         .add_systems(Update, (record_events, move_anchor));
 
-    // Plenty of frames for: load (a few), catalog build, start room, then
-    // streaming fills and spawns (throttled per frame by design).
-    for _ in 0..300 {
-        app.update();
-    }
+    // Streaming fills and spawns are throttled per frame by design; give
+    // them plenty once loading is done.
+    run_until_placed(&mut app, 300);
 
     // All mutable world access ends here — every `Res` borrow below is
     // taken afterward, so they can't overlap.
@@ -305,9 +322,7 @@ fn fixed_spawn_budget_caps_tiles_per_frame() {
     );
     app.init_resource::<SpawnedPerFrame>()
         .add_systems(Last, record_spawn_area);
-    for _ in 0..300 {
-        app.update();
-    }
+    run_until_placed(&mut app, 300);
     let frames = &app.world().resource::<SpawnedPerFrame>().0;
     let total: usize = frames.iter().map(Vec::len).sum();
     assert!(total > 20, "rooms must keep spawning, got {total}");
@@ -319,4 +334,28 @@ fn fixed_spawn_budget_caps_tiles_per_frame() {
         );
     }
     assert_eq!(app.world().resource::<SpawnRate>().tiles_per_frame, BUDGET);
+}
+
+/// `with_max_rooms(max, CountBy::All)` is a ceiling on the whole Layout,
+/// start room included. The start room is placed outside the door loop, so
+/// it must still be counted toward the ceiling; a fresh dungeon whose first
+/// frame placed `max` rooms *after* the start room overshot by one.
+#[test]
+fn max_rooms_ceiling_counts_the_start_room() {
+    for max in [3, 8, 20] {
+        // A generation ring far wider than the dungeon can grow, so the
+        // ceiling, not the radius, is what stops it.
+        let mut app = headless_app(
+            GeneratorPlugin::new(MAP, 4000.0)
+                .with_seed(1234)
+                .with_max_rooms(max, CountBy::All),
+        );
+        // The whole bounded dungeon is placed within a few frames of the
+        // start room: the ring covers it and the budget is 64 rooms a frame.
+        run_until_placed(&mut app, 30);
+        let placed = app.world().resource::<LayoutRes>().placed_count();
+        // Exact, not `<=`: on this map and seed the ceiling binds, so an
+        // undershoot (say, the start room counted twice) is a bug too.
+        assert_eq!(placed, max, "with_max_rooms({max}) placed {placed} rooms");
+    }
 }
