@@ -162,10 +162,13 @@
 //!
 //! # Weights and meta-generation
 //!
-//! Each candidate room's chance is its `weight` tag, times your per-frame
-//! table, times the engine's [`WeightConfig`] rules. The table is a system
-//! returning one weight per room ([`RoomId`] order, i.e. catalog order), piped
-//! into [`apply_weights`] in [`GenerationSet::Weights`]:
+//! Each candidate room's chance is its weight, times the engine's
+//! [`WeightConfig`] rules. Its weight is its `weight` tag, or, when you supply
+//! a per-frame table, the table's entry for it instead: a table *replaces*
+//! the tags it covers (multiply by the tag yourself to keep it). The table is
+//! a system returning one weight per room ([`RoomId`] order, i.e. catalog
+//! order), piped into [`apply_weights`] in [`GenerationSet::Weights`]. What
+//! the values mean is on [`RoomWeights`]:
 //!
 //! ```
 //! use bevy::prelude::*;
