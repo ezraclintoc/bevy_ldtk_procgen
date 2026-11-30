@@ -6,9 +6,13 @@ Guidance for AI coding agents working in this repository.
 
 `DESIGN.md` is the contract with a consumer of the generator: inputs, outputs,
 guarantees. `ARCHITECTURE.md` is the implementation map: module layout, concrete
-types, the placement algorithm. Neither describes existing code —
-**nothing in either is implemented yet**. Where this file disagrees with either
-of them about intended behaviour, they win and this file is the thing to fix.
+types, the placement algorithm. Where this file disagrees with either of them about
+intended behaviour, they win and this file is the thing to fix.
+
+Both are **local-only** (gitignored), so a fresh clone won't have them. Without them,
+the committed equivalents are the crate docs in `src/lib.rs` (the consumer contract,
+mostly doctests) and `spec.md` (the algorithm, plus a performance log). The `§`
+references below point into `DESIGN.md`.
 
 ## What this is
 
@@ -16,31 +20,27 @@ of them about intended behaviour, they win and this file is the thing to fix.
 procedurally connects LDtk levels into a dungeon at runtime. There are no `[[bin]]`
 targets.
 
-**Status: pre-alpha, mid-rewrite.** The previous implementation has been deleted. The
-crate currently compiles, has zero tests, and does nothing.
+**Status:** 0.1.0 is published on crates.io. The rewrite described by `DESIGN.md` is
+implemented; work now is fixes and the 0.2 API.
 
-## Current state of the tree
+## Layout of the tree
 
-Do not trust older commits, docs, or your own memory about what exists. As of this
-branch (`rewrite/generator`):
-
-| Thing | State |
+| Path | What |
 |---|---|
-| `src/lib.rs` | **Empty file.** The entire public API is unwritten. |
-| `src/world/` | **Deleted** — `mod.rs`, `pipeline.rs`, `types.rs`, `spatial_hash.rs`, `debug.rs`, `tests.rs` |
-| `examples/` | **Deleted** — `dungeon.rs`, `pan_camera.rs`, `player_collision.rs`, `common/mod.rs` |
-| Tests | None. `cargo test` passes vacuously. |
-| Clippy | Clean, except `missing_docs` on the empty crate root. |
-| `nix build` | **Broken.** `cargoBuildFlags` still says `--example dungeon`, which no longer exists. Fix the flake when an example returns. |
+| `src/generator/` | Pure Rust, no Bevy: `Catalog`, `Layout`, placement, weights, spatial hash. Unit-tested against the bundled LDtk projects. |
+| `src/plugin/` | The Bevy layer: `GeneratorPlugin`, resources, messages, the per-frame systems. |
+| `src/lib.rs` | Crate docs (the consumer guide) and the prelude. |
+| `tests/end_to_end.rs` | Headless app tests (`MinimalPlugins`, no GPU). No `TransformPlugin`: write `GlobalTransform` directly when a test moves an anchor. |
+| `examples/` | `minimal`, `halls`, `meta`, `testing`, sharing `examples/common/`. `nix build` packages `minimal`. |
 
-Do not recreate the `src/world/` module tree by reflex. The old layout was built around
-`WorldState` and a `RoomType` enum, both of which `DESIGN.md` removes. The rewrite's
-module layout **is** decided — `src/generator/` (pure) and `src/plugin/` (Bevy) — see
-`ARCHITECTURE.md` §1. Neither directory exists yet; create them as the code lands rather
-than restoring `src/world/`.
+Loading the LDtk project takes wall-clock time on the asset task pool, so an
+end-to-end test must wait for the first placement (or for `GenerationState::Ready`),
+never a fixed frame count; a fixed count passes on an idle machine and flakes on a busy
+one.
 
-Names that no longer mean anything: `WorldState`, `RoomType`, `WorldPlugin::debug`,
-`find_bridging_room`, `poll_task`, `regenerate_on_key`.
+Names from the deleted first implementation that no longer mean anything:
+`WorldState`, `RoomType`, `WorldPlugin::debug`, `find_bridging_room`, `poll_task`,
+`regenerate_on_key`, `src/world/`. Do not recreate them.
 
 ## Vocabulary
 
@@ -163,7 +163,10 @@ The lint config is a design constraint, not decoration: the error taxonomy in
 `DESIGN.md` §6 exists because every panic the old implementation had was a missing error
 variant. `.expect("No spawn room found.")` became `NoStartRoomMatched`.
 
-Clippy is currently clean. A red run means you broke it.
+Clippy has no deny-level hits; a red run means you broke it. There is a backlog of
+warn-level ones (about 145, a third of them `needless_pass_by_value` on Bevy systems,
+which take `Res`/`Query` by value by design). Don't add to it: compare the warning count
+before and after your change.
 
 ## Assets
 
