@@ -1,0 +1,79 @@
+name: CI
+
+# Every pull request, and main itself: a superset of the pre-commit hooks
+# (`.pre-commit-config.yaml`: typos, fmt, clippy) plus tests and docs, so a PR
+# can't merge red even when it was committed with --no-verify or from a
+# machine without prek. `nightly.yaml` keeps the cross-OS release builds.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# The build runs every dependency's build scripts and proc-macros; none of it
+# needs to write to the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Superseded PR pushes are cancelled; every commit on main gets a result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: fmt · clippy · test · doc
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      # Keys on the compiler version and prunes stale artifacts; only main
+      # saves, so PRs don't evict each other from the cache quota.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Only the libraries some crate in the tree links at build time
+      # (alsa-sys, libudev-sys, wayland-sys); X11 and xkbcommon are loaded at
+      # runtime, which CI never reaches.
+      - name: Install Bevy system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev
+
+      # Pinned: new typos releases add dictionary words, which would turn CI
+      # red on unchanged code and disagree with the local hook.
+      - name: Spelling
+        uses: crate-ci/typos@v1.52.2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      # No `-D warnings`: Cargo.toml's [lints] deny/warn split is the policy
+      # (AGENTS.md, "Lint policy"), so only deny-level lints fail the build.
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --all-features
+
+      - name: Test
+        run: cargo test --locked --all-targets
+
+      # Not redundant: `--all-targets` skips doctests, and the crate guide in
+      # src/lib.rs is mostly doctests.
+      - name: Doctests
+        run: cargo test --locked --doc
+
+      # Broken doc links fail the build. Other rustdoc warnings (missing_docs
+      # included) stay warnings, matching the lint policy above.
+      - name: Docs
+        run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links
