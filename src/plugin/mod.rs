@@ -276,6 +276,33 @@ pub struct SpawnRate {
     pub tiles_per_frame: u32,
 }
 
+/// The dungeon-size ceiling: [`GeneratorPlugin::with_max_rooms`]'s value,
+/// as a resource so it can change at runtime (a bigger floor each level down,
+/// a cap lifted behind a loading screen). `None` is endless.
+///
+/// Raising it lets a settled dungeon grow again from whatever doors are
+/// still open; one that closed completely stays closed (send [`Regenerate`]
+/// for a fresh one). Lowering it below what is already placed just stops
+/// generation: the Layout only grows. Changing how it counts ([`CountBy`])
+/// recounts from the Layout, so closure bias and depth gates keep comparing
+/// like with like.
+///
+/// Any write through `ResMut` counts as a change and costs a recount (a scan
+/// of the Layout under [`CountBy::Tag`]); a system that writes every frame
+/// should use `set_if_neq`.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct MaxRooms(pub Option<(usize, CountBy)>);
+
+/// Which room a dungeon begins from: [`GeneratorPlugin::with_start`]'s value,
+/// as a resource. Read only while the Layout is empty, i.e. at startup and
+/// after each [`Regenerate`], so set it before (or in the same system as)
+/// sending one.
+///
+/// A start that matches no room fails generation with
+/// [`GenerationFailed`]; fix the value and send [`Regenerate`] to recover.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct GenerationStart(pub StartRoom);
+
 /// The seed the current dungeon is generated from — the one passed to
 /// [`GeneratorPlugin::with_seed`] or [`Regenerate`], or, when none was, the
 /// random one the plugin drew. Every dungeon has one, so any dungeon can be
@@ -410,6 +437,7 @@ impl GeneratorPlugin {
     /// Stop generating once `max` placements of the `by` kind exist — a
     /// ceiling, not a target: closure bias steers the frontier into caps as it
     /// approaches, so the dungeon finishes instead of truncating mid-run.
+    /// The start value of [`MaxRooms`], which can change at runtime.
     pub fn with_max_rooms(mut self, max: usize, by: CountBy) -> Self {
         self.max_rooms = Some((max, by));
         self
@@ -417,7 +445,8 @@ impl GeneratorPlugin {
 
     /// Which room generation begins from.
     /// Defaults to `StartRoom::Any` — a weighted pick from the whole
-    /// catalog, so a test project needs no tagging to load.
+    /// catalog, so a test project needs no tagging to load. The start value
+    /// of [`GenerationStart`], which can change at runtime.
     pub fn with_start(mut self, start: StartRoom) -> Self {
         self.start = start;
         self
@@ -438,7 +467,8 @@ impl GeneratorPlugin {
 
     /// Where room doors come from: `Door` entities
     /// ([`DoorSource::Entities`], the default) or gaps in an `IntGrid` wall
-    /// layer ([`DoorSource::IntGridGaps`]).
+    /// layer ([`DoorSource::IntGridGaps`]). Fixed once the project loads:
+    /// the catalog is built from it.
     pub fn with_door_source(mut self, source: DoorSource) -> Self {
         self.door_source = source;
         self
@@ -454,7 +484,9 @@ impl GeneratorPlugin {
     /// Meta-generation configuration: closure ceiling,
     /// per-tag quotas and depth gates, multi-door preference. Tag names
     /// resolve once against the loaded catalog. Defaults to inert — every
-    /// room weighs its own `weight` float tag only.
+    /// room weighs its own `weight` float tag only. Fixed once the project
+    /// loads; for rules that change at runtime, scale a [`RoomWeights`]
+    /// table instead.
     pub fn with_weight_config(mut self, config: crate::generator::weight::WeightConfig) -> Self {
         self.weight_config = config;
         self
@@ -474,8 +506,6 @@ impl Plugin for GeneratorPlugin {
             .insert_resource(GenRng::new(seed))
             .insert_resource(GenerationConfig {
                 door_source: self.door_source.clone(),
-                max_rooms: self.max_rooms.clone(),
-                start: self.start.clone(),
                 weight_config: self.weight_config.clone(),
                 resolved: None,
             })
@@ -483,6 +513,8 @@ impl Plugin for GeneratorPlugin {
                 generation_radius: self.generation_radius,
                 culling: self.culling,
             })
+            .insert_resource(MaxRooms(self.max_rooms.clone()))
+            .insert_resource(GenerationStart(self.start.clone()))
             .insert_resource(self.order)
             .insert_resource(self.placement_budget)
             .insert_resource(self.spawn_budget)
@@ -506,7 +538,10 @@ impl Plugin for GeneratorPlugin {
             .add_systems(Startup, (systems::enforce_ldtk_settings, load::begin_load))
             .add_systems(
                 Update,
-                load::poll_ldtk_load.run_if(in_state(GenerationState::Loading)),
+                (
+                    load::poll_ldtk_load.run_if(in_state(GenerationState::Loading)),
+                    systems::retry_after_failure.run_if(in_state(GenerationState::Failed)),
+                ),
             )
             .add_systems(
                 Update,

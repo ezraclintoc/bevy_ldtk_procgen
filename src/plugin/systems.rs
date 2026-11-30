@@ -14,7 +14,7 @@ use crate::generator::error::CatalogErrors;
 use crate::generator::frontier::OriginFrontier;
 use crate::generator::geom::{OpenDoorId, PlacementId, RoomId, TilePos, TileRect, TileSize};
 use crate::generator::layout::{Layout, open_door_dir, open_door_pos};
-use crate::generator::place::{StartRoom, WeightParams, attempt_door, place_start_room};
+use crate::generator::place::{WeightParams, attempt_door, place_start_room};
 use crate::generator::weight::{CountBy, PlacementCounters, ResolvedWeights, WeightContext};
 
 use super::events::{
@@ -23,8 +23,8 @@ use super::events::{
 };
 use super::load::{GenerationState, LdtkHandle};
 use super::{
-    CatalogRes, CullingPolicy, GenerationAnchor, GenerationOrder, GenerationSeed, LayoutRes,
-    OriginReach, PlacementBudget, SpawnBudget, SpawnRate, StreamingRadii,
+    CatalogRes, CullingPolicy, GenerationAnchor, GenerationOrder, GenerationSeed, GenerationStart,
+    LayoutRes, MaxRooms, OriginReach, PlacementBudget, SpawnBudget, SpawnRate, StreamingRadii,
 };
 
 /// The consumer's once-per-frame weight table. Written by a
@@ -113,21 +113,14 @@ pub(crate) fn resolve_seed(seed: Option<u64>) -> u64 {
     seed.unwrap_or_else(rand::random)
 }
 
-/// `generation_radius`, `max_rooms`, and `start`, plumbed from
-/// `GeneratorPlugin`'s own fields — previously discarded entirely in
-/// `Plugin::build` (`let _ = (self.generation_radius, ...)`). `weights`
-/// starts unresolved (empty) and is filled in by `poll_ldtk_load` once the
-/// catalog exists — tag names resolve against the loaded catalog, once.
-/// `generation_radius`, `max_rooms`, and `start`, plumbed from
-/// `GeneratorPlugin`'s own fields — previously discarded entirely in
-/// `Plugin::build` (`let _ = (self.generation_radius, ...)`). `weights`
-/// starts unresolved (empty) and is filled in by `poll_ldtk_load` once the
-/// catalog exists — tag names resolve against the loaded catalog, once.
+/// The `GeneratorPlugin` settings that only matter when the catalog loads:
+/// how doors are found and the weight rules. `resolved` starts empty and is
+/// filled in by `poll_ldtk_load` once the catalog exists, so tag names
+/// resolve against the loaded catalog, once. Settings that may change while
+/// running are resources of their own (`MaxRooms`, `GenerationStart`).
 #[derive(Resource, Clone)]
 pub(crate) struct GenerationConfig {
     pub door_source: DoorSource,
-    pub max_rooms: Option<(usize, CountBy)>,
-    pub start: StartRoom,
     pub weight_config: crate::generator::weight::WeightConfig,
     /// Set when the catalog loads; `None` until then (and for catalogs
     /// with no tags at all, resolving to empty rules).
@@ -354,6 +347,7 @@ fn abandon_door(
 /// Candidates are weighted by the consumer's `RoomWeights` table combined
 /// with the engine-side per-placement adjustments; with no
 /// table set, each weighs its own `weight` float tag alone.
+#[allow(clippy::too_many_arguments)] // a Bevy system's parameters are its inputs
 pub(crate) fn generate(
     catalog: Res<CatalogRes>,
     mut layout: ResMut<LayoutRes>,
@@ -376,7 +370,14 @@ pub(crate) fn generate(
     ),
     mut was_settled: Local<bool>,
     mut next_state: ResMut<NextState<GenerationState>>,
+    (room_ceiling, start): (Res<MaxRooms>, Res<GenerationStart>),
 ) {
+    let max_rooms = &room_ceiling.0;
+    // A new ceiling may count differently (`CountBy`); recount from the
+    // Layout so progress always means what the ceiling means.
+    if room_ceiling.is_changed() {
+        counters.progress = room_count(&catalog, &layout, max_rooms_by(max_rooms));
+    }
     // `GenerationSettled` fires once per transition from working to idle,
     // not on every idle frame.
     let mut settle = |now_settled: bool| {
@@ -385,7 +386,7 @@ pub(crate) fn generate(
         }
         *was_settled = now_settled;
     };
-    if let Some((max, by)) = &config.max_rooms {
+    if let Some((max, by)) = max_rooms {
         if room_count(&catalog, &layout, by) >= *max {
             settle(true);
             return;
@@ -427,7 +428,7 @@ pub(crate) fn generate(
         match place_start_room(
             &mut layout,
             &catalog,
-            &config.start,
+            &start.0,
             anchor,
             &mut rng.0,
             WeightParams {
@@ -441,7 +442,7 @@ pub(crate) fn generate(
                 if let Some(placement) = layout.get(placement_id) {
                     // The start room is a placement like any other: it counts
                     // toward the ceiling, tag quotas and depth gates.
-                    record_placement(&mut counters.0, &catalog, &config.max_rooms, placement.room);
+                    record_placement(&mut counters.0, &catalog, max_rooms, placement.room);
                     placed_events.write(RoomPlaced {
                         room: placement.room,
                         at: placement.origin,
@@ -463,7 +464,7 @@ pub(crate) fn generate(
     // Meta-generation inputs, assembled once per frame. The ceiling arrives
     // pre-converted into `progress`'s counting convention (see
     // `progress_ceiling`) so `candidate_weight` compares like with like.
-    let ceiling = progress_ceiling(&config.max_rooms, &catalog);
+    let ceiling = progress_ceiling(max_rooms, &catalog);
     // Rebuilt per door below: `WeightContext` borrows `counters`, which
     // must be mutably updated after each commit, so the borrow can't span
     // the whole loop.
@@ -549,7 +550,7 @@ pub(crate) fn generate(
                     // happened, before the next door weights against them —
                     // per-placement factors would otherwise read stale
                     // within a single frame (DESIGN.md §9, engine side).
-                    record_placement(&mut counters.0, &catalog, &config.max_rooms, placement.room);
+                    record_placement(&mut counters.0, &catalog, max_rooms, placement.room);
                     placed_events.write(RoomPlaced {
                         room: placement.room,
                         at: placement.origin,
@@ -572,6 +573,15 @@ pub(crate) fn generate(
     // A frame that placed rooms may have opened new doors within reach, so
     // only a frame that placed nothing and ran out of work is settled.
     settle(out_of_work && placed_this_frame == 0);
+}
+
+/// How progress is counted under `max_rooms`: every placement without a
+/// ceiling, as `progresses` says.
+fn max_rooms_by(max_rooms: &Option<(usize, CountBy)>) -> &CountBy {
+    match max_rooms {
+        Some((_, by)) => by,
+        None => &CountBy::All,
+    }
 }
 
 /// The ceiling in `PlacementCounters::progress`'s counting convention:
@@ -644,6 +654,20 @@ fn progresses(max: &Option<(usize, CountBy)>, catalog: &Catalog, def: &RoomDef) 
 /// consumer that tracks entities through those messages closes its
 /// bookkeeping instead of holding ids that are now dangling.
 #[allow(clippy::too_many_arguments)] // a Bevy system's parameters are its inputs
+/// A [`Regenerate`] after a failure that a new dungeon can fix (a start room
+/// that matched nothing) goes back to `Ready`, where `apply_regeneration`
+/// reads the same message next frame. A failed load has no catalog, so it
+/// stays failed.
+pub(crate) fn retry_after_failure(
+    mut regenerate: MessageReader<Regenerate>,
+    catalog: Res<CatalogRes>,
+    mut next_state: ResMut<NextState<GenerationState>>,
+) {
+    if regenerate.read().last().is_some() && !catalog.is_empty() {
+        next_state.set(GenerationState::Ready);
+    }
+}
+
 pub(crate) fn apply_regeneration(
     mut regenerate: MessageReader<Regenerate>,
     catalog: Res<CatalogRes>,
