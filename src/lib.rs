@@ -103,6 +103,8 @@
 //! | [`PlacementBudget`] | read/write | Placement work per frame. |
 //! | [`SpawnBudget`] | read/write | `Adaptive` or `Fixed` tiles per frame. |
 //! | [`RoomWeights`] | write via [`apply_weights`] | Your per-frame weight table. |
+//! | [`MaxRooms`] | read/write | The dungeon-size ceiling; raise it to grow a settled dungeon. |
+//! | [`GenerationStart`] | read/write | The start room, used at startup and on each [`Regenerate`]. |
 //!
 //! [`GenerationState`] is `Loading → Building → Ready`, or `Failed`.
 //!
@@ -153,8 +155,10 @@
 //! ```
 //!
 //! [`Layout::iter`] lists every placement, [`Layout::nearby`] the ones in a
-//! rectangle, and [`Layout::open_doors`] the unconnected doors, which is
-//! enough for minimaps, pathfinding and placing content.
+//! rectangle, [`Layout::placement_at`] the one under a tile, and
+//! [`Layout::open_doors`] the unconnected doors, which is enough for
+//! minimaps, pathfinding and placing content. [`RoomId::index`] maps a room
+//! to its slot in per-room tables of your own (catalog order).
 //!
 //! # Weights and meta-generation
 //!
@@ -189,7 +193,9 @@
 //!
 //! For a bounded dungeon, [`GeneratorPlugin::with_max_rooms`] sets a ceiling;
 //! as it nears, candidates are steered toward caps so every branch closes
-//! rather than stopping mid-corridor.
+//! rather than stopping mid-corridor. The ceiling is the [`MaxRooms`]
+//! resource, so a game can give each level a different size: set it (and
+//! [`GenerationStart`]), then send [`Regenerate`].
 //!
 //! # Seeds and determinism
 //!
@@ -235,9 +241,9 @@ pub mod prelude {
     pub use crate::generator::weight::{CountBy, WeightConfig};
     pub use crate::plugin::{
         CatalogRes, CullingPolicy, DoorAbandoned, GenerationAnchor, GenerationFailed,
-        GenerationOrder, GenerationSeed, GenerationSet, GenerationSettled, GenerationState,
-        GeneratorPlugin, LayoutRes, OriginReach, PlacementBudget, Regenerate, RoomDespawned,
-        RoomPlaced, RoomSpawned, RoomWeights, SpawnBudget, SpawnRate, StreamingRadii,
-        apply_weights,
+        GenerationOrder, GenerationSeed, GenerationSet, GenerationSettled, GenerationStart,
+        GenerationState, GeneratorPlugin, LayoutRes, MaxRooms, OriginReach, PlacementBudget,
+        Regenerate, RoomDespawned, RoomPlaced, RoomSpawned, RoomWeights, SpawnBudget, SpawnRate,
+        StreamingRadii, apply_weights,
     };
 }
