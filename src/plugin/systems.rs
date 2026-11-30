@@ -1404,7 +1404,7 @@ mod tests {
         }
         let warmed = last;
         let mut budget = 0;
-        for frame in 0..600 {
+        for frame in 0..600u32 {
             let frame_ms = if frame % 30 == 29 {
                 40.0
             } else {
