@@ -64,11 +64,11 @@ pub struct WeightConfig {
     /// of them are placed.
     pub tag_max: Vec<(String, usize)>,
     /// `(tag, depth)`: rooms carrying `tag` are only candidates once `depth`
-    /// rooms have been placed (counted the way [`with_max_rooms`] counts, or
+    /// rooms have been placed (counted the way [`MaxRooms`] counts, or
     /// every room when no ceiling is set). Progress through the run, not
     /// distance from the start room.
     ///
-    /// [`with_max_rooms`]: crate::prelude::GeneratorPlugin::with_max_rooms
+    /// [`MaxRooms`]: crate::prelude::MaxRooms
     pub tag_min_depth: Vec<(String, u32)>,
     /// Weight candidates up by how many open doors they would connect at
     /// once, which closes loops instead of leaving parallel dead ends.

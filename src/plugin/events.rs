@@ -54,7 +54,11 @@ pub struct RoomDespawned {
 }
 
 /// The catalog could not be built, or `StartRoom` matched nothing. Generation
-/// is stopped in `GenerationState::Failed` when this fires.
+/// is stopped in `GenerationState::Failed` when this fires. A bad start room
+/// is recoverable: fix [`GenerationStart`] and send [`Regenerate`]. A
+/// project that failed to load is not.
+///
+/// [`GenerationStart`]: crate::prelude::GenerationStart
 ///
 /// Carries *every* problem found in one pass, not just the first, so a broken
 /// project takes one run to fix rather than one run per error.
