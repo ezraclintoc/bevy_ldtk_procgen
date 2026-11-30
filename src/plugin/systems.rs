@@ -357,7 +357,7 @@ fn abandon_door(
 
 /// The synchronous placement driver: runs
 /// `place::attempt_door` over open doors within `generation_radius`,
-/// nearest-to-anchor first, up to `ROOMS_PER_FRAME` placements. No
+/// nearest-to-anchor first, within the frame's `PlacementBudget`. No
 /// `Commands`, no entity queries — `sync_entities` is where spawning
 /// happens, kept separate so this stays trivially testable.
 ///

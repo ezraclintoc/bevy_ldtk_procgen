@@ -2,13 +2,16 @@
 
 Guidance for AI coding agents working in this repository.
 
-## Read `DESIGN.md` and `ARCHITECTURE.md` first
+## Design documents
 
-`DESIGN.md` is the contract with a consumer of the generator: inputs, outputs,
-guarantees. `ARCHITECTURE.md` is the implementation map: module layout, concrete
-types, the placement algorithm. Neither describes existing code —
-**nothing in either is implemented yet**. Where this file disagrees with either
-of them about intended behaviour, they win and this file is the thing to fix.
+In every clone: the crate docs in `src/lib.rs` (the consumer contract, mostly doctests)
+and `spec.md` (the placement algorithm, plus a performance log). Read them first.
+
+The maintainer also keeps `DESIGN.md` (the contract in full) and `ARCHITECTURE.md` (the
+implementation map) **locally**; they are gitignored. If you have them, they win where
+this file disagrees about intended behaviour, and this file is the thing to fix. The
+`§` references below point into `DESIGN.md`; without it, flag any disagreement between
+this file, `src/lib.rs` and `spec.md` instead of resolving it yourself.
 
 ## What this is
 
@@ -16,31 +19,26 @@ of them about intended behaviour, they win and this file is the thing to fix.
 procedurally connects LDtk levels into a dungeon at runtime. There are no `[[bin]]`
 targets.
 
-**Status: pre-alpha, mid-rewrite.** The previous implementation has been deleted. The
-crate currently compiles, has zero tests, and does nothing.
+**Status:** 0.1.0 is published on crates.io. The rewrite is implemented; work now is fixes and the 0.2 API.
 
-## Current state of the tree
+## Layout of the tree
 
-Do not trust older commits, docs, or your own memory about what exists. As of this
-branch (`rewrite/generator`):
-
-| Thing | State |
+| Path | What |
 |---|---|
-| `src/lib.rs` | **Empty file.** The entire public API is unwritten. |
-| `src/world/` | **Deleted** — `mod.rs`, `pipeline.rs`, `types.rs`, `spatial_hash.rs`, `debug.rs`, `tests.rs` |
-| `examples/` | **Deleted** — `dungeon.rs`, `pan_camera.rs`, `player_collision.rs`, `common/mod.rs` |
-| Tests | None. `cargo test` passes vacuously. |
-| Clippy | Clean, except `missing_docs` on the empty crate root. |
-| `nix build` | **Broken.** `cargoBuildFlags` still says `--example dungeon`, which no longer exists. Fix the flake when an example returns. |
+| `src/generator/` | No Bevy ECS (it reads `bevy_ecs_ldtk`'s `LdtkJson` types, nothing else): `Catalog`, `Layout`, placement, weights, spatial hash. Unit-tested against the bundled LDtk projects. |
+| `src/plugin/` | The Bevy layer: `GeneratorPlugin`, resources, messages, the per-frame systems. |
+| `src/lib.rs` | Crate docs (the consumer guide) and the prelude. |
+| `tests/end_to_end.rs` | Headless app tests (`MinimalPlugins`, no GPU). No `TransformPlugin`: write `GlobalTransform` directly when a test moves an anchor. |
+| `examples/` | `minimal`, `halls`, `meta`, `testing`, sharing `examples/common/`. `nix build` packages `minimal`. |
 
-Do not recreate the `src/world/` module tree by reflex. The old layout was built around
-`WorldState` and a `RoomType` enum, both of which `DESIGN.md` removes. The rewrite's
-module layout **is** decided — `src/generator/` (pure) and `src/plugin/` (Bevy) — see
-`ARCHITECTURE.md` §1. Neither directory exists yet; create them as the code lands rather
-than restoring `src/world/`.
+Loading the LDtk project takes wall-clock time on the asset task pool, so an
+end-to-end test must wait for the first placement (or for `GenerationState::Ready`),
+never a fixed frame count; a fixed count passes on an idle machine and flakes on a busy
+one.
 
-Names that no longer mean anything: `WorldState`, `RoomType`, `WorldPlugin::debug`,
-`find_bridging_room`, `poll_task`, `regenerate_on_key`.
+Names from the deleted first implementation that no longer mean anything:
+`WorldState`, `RoomType`, `WorldPlugin::debug`, `find_bridging_room`, `poll_task`,
+`regenerate_on_key`, `src/world/`. Do not recreate them.
 
 ## Vocabulary
 
@@ -96,19 +94,24 @@ otherwise-reasonable code.
 ### Generation is synchronous
 
 **This reverses the previous architecture.** Placement runs on the main thread inside a
-per-frame time budget (`DESIGN.md` §5). It is *not* on `AsyncComputeTaskPool`.
+per-frame `PlacementBudget` (`DESIGN.md` §5): a room count under the default
+`GenerationOrder::NearestAnchor`, so a seed doesn't depend on machine speed, and a time
+cap under `FromOrigin`. It is *not* on `AsyncComputeTaskPool`.
 
 If you find guidance anywhere — an old commit message, a stale comment, an earlier
 version of this file — saying generation must stay off the main thread, that guidance is
-obsolete. Measured cost was 39–48 µs per room, roughly flat to 1000 rooms; the frame-time
-problem was `bevy_ecs_ldtk` spawning tilemap entities, which is throttled separately.
+obsolete. Placement costs microseconds per room (current numbers are in `spec.md`'s
+benchmark log); the frame-time problem was `bevy_ecs_ldtk` spawning tilemap entities, which is throttled separately.
 
 Going synchronous is what lets meta-generation read live world state with no snapshotting
 and no `Send + Sync` bounds, and makes determinism trivial instead of something to defend.
 
 ## Environment
 
-NixOS host. The flake provides everything; do not expect system-wide Rust to match.
+The flake's devShell is the supported environment (NixOS, or any host with Nix); it
+provides everything, so do not expect system-wide Rust to match. Without Nix you need
+the system libraries below findable by `pkg-config` and, to run a window,
+`LD_LIBRARY_PATH`.
 
 ```bash
 nix develop          # cargo, rustc, rust-analyzer, clippy, rustfmt, prek, typos
@@ -128,6 +131,7 @@ copy a multi-gigabyte target directory into the Nix store.
 ```bash
 cargo test                                    # headless, no GPU needed
 cargo clippy --all-targets --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps   # what nightly CI runs; catches broken doc links
 cargo fmt --all
 prek run --all-files                          # typos + fmt + clippy
 prek install                                  # one-time git hook install
@@ -157,13 +161,18 @@ Rules for agents:
 
 `warn`-level lints cover cast lossiness (`cast_possible_truncation`,
 `cast_precision_loss`, `cast_sign_loss`, `cast_lossless`), `float_cmp`, and public-API
-docs (`missing_docs`, `missing_panics_doc`, `doc_markdown`, `unreachable_pub`).
+docs (`missing_docs`, `missing_panics_doc`, `missing_errors_doc`, `doc_markdown`,
+`unreachable_pub`), and `needless_pass_by_value`, among others; `Cargo.toml` is the full
+list.
 
 The lint config is a design constraint, not decoration: the error taxonomy in
 `DESIGN.md` §6 exists because every panic the old implementation had was a missing error
 variant. `.expect("No spawn room found.")` became `NoStartRoomMatched`.
 
-Clippy is currently clean. A red run means you broke it.
+Clippy has no deny-level hits; a red run means you broke it. There is a backlog of
+warn-level ones, the largest share `needless_pass_by_value` on Bevy systems (which take
+`Res`/`Query` by value by design). Don't add to it: compare
+`cargo clippy --all-targets 2>&1 | grep -c '^warning'` before and after your change.
 
 ## Assets
 
@@ -191,13 +200,13 @@ Rules:
 ## Conventions
 
 - Commit messages: Conventional Commits, `type(scope): Description`. Types in use:
-  `feat`, `fix`, `chore`. (Older commits are inconsistent about the colon; new ones
+  `feat`, `fix`, `docs`, `test`, `chore`. (Older commits are inconsistent about the colon; new ones
   should include it.)
 - `typos` runs over all text files and the repo is currently clean; keep it that way.
 - **Adding a room is an LDtk-editor task, not a code task.** Never add hardcoded room
   definitions to Rust. This is the project's central promise — see `DESIGN.md` §10,
   "Not a level editor."
-- `DESIGN.md` has a **Deferred** section (bounded mode, global invariants, door order,
-  spatial bounds, hot-reload) and a **Resolved during design** section (the reasoning
-  behind decisions already made, so it isn't re-derived mid-implementation). If your
-  work depends on something in Deferred, raise it — it is deferred, not decided.
+- **Undecided, on purpose:** bounded mode, global invariants, door order, spatial
+  bounds, hot-reload. If your work depends on one of them, raise it first; it is
+  deferred, not decided. (`DESIGN.md` has the reasoning, under **Deferred**, and the
+  reasoning behind decisions already made, under **Resolved during design**.)
