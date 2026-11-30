@@ -180,7 +180,7 @@ fn update_stats(
     };
     text.0 = if *screen.get() == Screen::Playing {
         format!(
-            "Depth {}   Gold {}   Sword {}\nRune: {}",
+            "Depth {}   Gold {}   Damage {}\nRune: {}",
             run.depth,
             run.gold,
             run.sword,
@@ -352,6 +352,7 @@ fn show_title(mut commands: Commands, best: Res<Best>) {
         "TINY DELVE",
         format!(
             "Each floor hides a rune. Find it, then take the ladder down.\n\
+             Gold buys rest on the way down; chests in vaults sharpen your sword.\n\
              How deep can you go?\n\n\
              WASD move   |   Arrows / Space swing   |   Shift dash\n\n\
              Press Enter to begin{best}"
@@ -371,9 +372,9 @@ fn show_game_over(mut commands: Commands, run: Res<Run>, mut best: ResMut<Best>)
         &mut commands,
         "YOU DIED",
         format!(
-            "Depth {}   |   Gold {}   |   Monsters slain {}\n\nScore {score}{record}\n\n\
+            "Depth {}   |   Gold found {}   |   Monsters slain {}\n\nScore {score}{record}\n\n\
              Press Enter to delve again",
-            run.depth, run.gold, run.kills
+            run.depth, run.looted, run.kills
         ),
     );
 }

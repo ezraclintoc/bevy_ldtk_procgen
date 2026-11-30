@@ -296,8 +296,6 @@ impl Walkable {
     }
 }
 
-/// Interior tiles of a placed room: walkable, and with no wall in the 8
-/// around them, so whatever stands there isn't wedged into a corner.
 /// Floor tiles of a room, off its outer edge (where the doors are), with at
 /// least `clearance` free tiles all round: 0 for anything that walks (2-wide
 /// halls qualify), 1 for a chest that must not block a corridor.

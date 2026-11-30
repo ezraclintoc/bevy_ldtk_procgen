@@ -36,6 +36,8 @@ const MAX_FLOOR_ROOMS: usize = 70;
 pub(crate) struct Run {
     pub depth: u32,
     pub gold: u32,
+    /// All gold ever picked up; spending doesn't lower the score.
+    pub looted: u32,
     pub hp: i32,
     pub max_hp: i32,
     pub sword: i32,
@@ -48,6 +50,7 @@ impl Run {
         Self {
             depth: 1,
             gold: 0,
+            looted: 0,
             hp: 5,
             max_hp: 5,
             sword: 1,
@@ -57,7 +60,7 @@ impl Run {
     }
 
     pub(crate) fn score(&self) -> u32 {
-        self.gold + (self.depth - 1) * 100 + self.kills * 5
+        self.looted + (self.depth - 1) * 100 + self.kills * 5
     }
 
     fn floor_seed(&self) -> u64 {
@@ -107,6 +110,9 @@ pub(crate) struct Floor {
     pub target_rooms: usize,
     /// How many times this floor came out too small and was rerolled.
     pub rerolls: u32,
+    /// The generator reported this seed's floor settled. A flag, not the
+    /// message: messages expire after two frames, room grids may not have.
+    pub settled: bool,
 }
 
 /// Ask for a new floor at `Run::depth`.
@@ -280,13 +286,11 @@ fn finish_floor(
     mut regenerate: MessageWriter<Regenerate>,
     mut commands: Commands,
 ) {
-    // Room grids load a frame or two after the catalog; keep the settle
-    // message until they have.
-    if !rooms.is_loaded() {
-        return;
+    if settled.read().count() > 0 && seed.0 == floor.seed {
+        floor.settled = true;
     }
-    let settled = settled.read().count() > 0;
-    if !settled || !floor.awaiting {
+    // Room grids load a frame or two after the catalog.
+    if !floor.settled || !floor.awaiting || !rooms.is_loaded() {
         return;
     }
     if seed.0 != floor.seed || layout.placed_count() == 0 {
@@ -296,13 +300,17 @@ fn finish_floor(
 
     // Closure bias can seal a dungeon well short of its ceiling. A tiny
     // floor is over in seconds, so reroll it (a few times at most).
-    if layout.placed_count() * 10 < floor.target_rooms * 7 && floor.rerolls < 4 {
+    let mut reroll = |floor: &mut Floor| {
         floor.rerolls += 1;
         floor.seed = floor.seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
         floor.sealed.clear();
+        floor.settled = false;
         regenerate.write(Regenerate {
             seed: Some(floor.seed),
         });
+    };
+    if layout.placed_count() * 10 < floor.target_rooms * 7 && floor.rerolls < 4 {
+        reroll(&mut floor);
         return;
     }
 
@@ -330,8 +338,9 @@ fn finish_floor(
 
     // The rune goes at the far end of the floor, by walking distance, and
     // the ladder somewhere far from both the start and the rune: the floor
-    // is crossed, then crossed back a different way. A vault is preferred
-    // for the rune (a dead end, so a detour) and a big room for the ladder.
+    // is crossed, then crossed back a different way. Vaults never hold
+    // either, so their chests stay optional detours; an arena is preferred
+    // for the rune and a hall for the ladder.
     let centers: Vec<(PlacementId, Vec2, Role)> = layout
         .iter()
         .filter_map(|(id, p)| {
@@ -366,6 +375,11 @@ fn finish_floor(
     )
     // Nothing but the start room and vaults: the rune waits at the start.
     .or(Some((start_id, start)));
+    // ...which makes a floor with nothing to do. Roll another if allowed.
+    if rune.is_some_and(|(id, _)| id == start_id) && floor.rerolls < 4 {
+        reroll(&mut floor);
+        return;
+    }
     let from_rune = rune
         .map(|(_, at)| walkable.walk_distances(at))
         .unwrap_or_default();
@@ -499,8 +513,14 @@ fn use_ladder(
         return;
     }
     run.depth += 1;
-    run.gold += 10 * run.depth;
     run.hp = (run.hp + 1).min(run.max_hp);
+    // Gold's one use: on the way down, rest to full health if you can pay.
+    let rest = 8 * run.depth;
+    if run.hp < run.max_hp && run.gold >= rest {
+        run.gold -= rest;
+        run.hp = run.max_hp;
+        toast.show(format!("Paid {rest} gold to rest. Fully healed."));
+    }
     floor.ready = false;
     new_floor.write(NewFloor);
 }

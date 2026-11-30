@@ -421,7 +421,7 @@ fn swing_sword(
 fn drop_loot(commands: &mut Commands, sheet: &Sheet, at: Vec2, grid: f32, depth: u32, salt: u64) {
     let mut rng = SmallRng::seed_from_u64(salt ^ u64::from(depth));
     let roll: f32 = rng.random();
-    let pickup = if roll < 0.08 {
+    let pickup = if roll < 0.12 {
         Some(Pickup::Heart)
     } else if roll < 0.55 {
         Some(Pickup::Coin(1 + depth / 2))
@@ -450,14 +450,13 @@ fn spawn_pickup(commands: &mut Commands, sheet: &Sheet, at: Vec2, grid: f32, pic
     ));
 }
 
-/// Fills each room as it spawns, from its saved state, creating that state
-/// the first time the room is seen.
-#[allow(clippy::too_many_arguments)]
 /// Rooms that spawn before the floor is finished wait here: until then the
 /// game doesn't know which room holds the rune, and that one is guarded.
 #[derive(Default)]
 struct Pending(Vec<RoomSpawned>);
 
+/// Fills each room as it spawns, from its saved state, creating that state
+/// the first time the room is seen.
 #[allow(clippy::too_many_arguments)]
 fn populate_rooms(
     mut spawned: MessageReader<RoomSpawned>,
@@ -514,7 +513,7 @@ fn populate_rooms(
             let stats = kind.stats();
             let mut sprite = sheet.sprite(stats.cell, grid);
             if kind == Kind::Ghost {
-                sprite.color = Color::srgba(1.0, 1.0, 1.0, 0.6);
+                sprite.color = Color::srgba(1.0, 1.0, 1.0, 0.8);
             }
             let bonus = (run.depth as i32 - 1) / 3;
             commands.spawn((
@@ -863,7 +862,10 @@ fn collect_pickups(
             continue;
         }
         match *pickup {
-            Pickup::Coin(n) => run.gold += n,
+            Pickup::Coin(n) => {
+                run.gold += n;
+                run.looted += n;
+            }
             Pickup::Heart => {
                 if run.hp >= run.max_hp {
                     continue;
@@ -907,6 +909,7 @@ fn open_chests(
         }
         let gold = 8 + 6 * run.depth;
         run.gold += gold;
+        run.looted += gold;
         let mut rng = SmallRng::seed_from_u64(floor.seed ^ room_salt(chest.room) ^ 0xC4E5);
         let roll: f32 = rng.random();
         let message = if roll < 0.35 {
