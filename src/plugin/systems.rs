@@ -37,6 +37,16 @@ use super::{
 /// rather than an error). `None` (the default) means no consumer table —
 /// every candidate weighs its base weight only.
 ///
+/// Weights are relative, and any `f32` is accepted:
+///
+/// - **0, negative or NaN**: never chosen to fill a door. (If *every* room
+///   that could start the dungeon weighs nothing, the start room is picked
+///   uniformly among them instead, so a dungeon always starts.)
+/// - **`f32::INFINITY`**: always chosen when it fits. Several infinite
+///   candidates tie and are picked uniformly, so the engine's preferences
+///   (closure bias, multi-door bonus) no longer tell them apart.
+/// - Finite weights too large to sum are scaled down, keeping their ratios.
+///
 /// [`apply_weights`]: crate::prelude::apply_weights
 #[derive(Resource, Debug, Default, Deref, DerefMut)]
 pub struct RoomWeights(pub Option<Vec<f32>>);
