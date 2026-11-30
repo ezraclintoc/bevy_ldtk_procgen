@@ -581,19 +581,11 @@ mod tests {
     use rand::rngs::SmallRng;
 
     use super::*;
-    use crate::generator::catalog::build_catalog;
     use crate::generator::geom::{TileSize, overlaps};
     use crate::generator::layout::open_door_dir;
 
     fn load_catalog() -> Catalog {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/ezraclintoc_kenney-tiny-dungeon_16px_fixeddoors.ldtk"
-        );
-        let raw = std::fs::read_to_string(path).expect("fixture must exist");
-        let project: bevy_ecs_ldtk::ldtk::LdtkJson =
-            serde_json::from_str(&raw).expect("fixture must be valid LDtk JSON");
-        build_catalog(&project).expect("bundled catalog should validate")
+        crate::generator::fixtures::catalog(crate::generator::fixtures::TINY_DUNGEON_16PX)
     }
 
     fn room_1() -> RoomId {
@@ -1301,22 +1293,14 @@ mod tests {
         layout
     }
 
-    /// The 512px Mossy Cavern project: a second grid size (32× the bundled
-    /// one) with variable-width doors (1–3 tiles), which the bundled catalog
-    /// doesn't have. Gitignored — its tileset's licence forbids
-    /// redistribution — so this skips where the file isn't present.
+    /// The 18px Pixel Platformer Blocks project: a second grid size, and a
+    /// different room set (irregular caves, rotations of every design) from
+    /// the 16px catalog the rest of these tests use.
     #[test]
-    fn local_512px_map_keeps_door_invariants() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/ezraclintoc_maaot-mossy-cavern_512px_variabledoors.ldtk"
-        );
-        let Ok(raw) = std::fs::read_to_string(path) else {
-            eprintln!("skipped: {path} not present (local-only asset)");
-            return;
-        };
-        let catalog = build_catalog(&serde_json::from_str(&raw).unwrap()).unwrap();
-        assert_eq!(catalog.grid_size(), 512);
+    fn blocks_18px_map_keeps_door_invariants() {
+        let catalog =
+            crate::generator::fixtures::catalog(crate::generator::fixtures::PLATFORMER_BLOCKS_18PX);
+        assert_eq!(catalog.grid_size(), 18);
 
         let mut failures = Vec::new();
         let mut total = 0;
@@ -1354,8 +1338,8 @@ mod tests {
         );
         // Growth is the map's business (most of its rooms are dead ends),
         // so only check that generation got past the start room at all.
-        eprintln!("512px: {total} rooms over 64 seeds");
-        assert!(total > 64, "512px dungeons never grew: {total} rooms");
+        eprintln!("18px: {total} rooms over 64 seeds");
+        assert!(total > 64, "18px dungeons never grew: {total} rooms");
     }
 
     #[test]

@@ -327,7 +327,6 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generator::catalog::build_catalog;
     use crate::generator::geom::TileSize;
 
     /// `commit` does no geometry validation of its own — matching doors by
@@ -337,14 +336,7 @@ mod tests {
     /// sensible for the placement. That's a deliberate simplification, not
     /// an oversight: real door-matching needs `place.rs` to test honestly.
     fn load_catalog() -> Catalog {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/ezraclintoc_kenney-tiny-dungeon_16px_fixeddoors.ldtk"
-        );
-        let raw = std::fs::read_to_string(path).expect("fixture must exist");
-        let project: bevy_ecs_ldtk::ldtk::LdtkJson =
-            serde_json::from_str(&raw).expect("fixture must be valid LDtk JSON");
-        build_catalog(&project).expect("bundled catalog should validate")
+        crate::generator::fixtures::catalog(crate::generator::fixtures::TINY_DUNGEON_16PX)
     }
 
     #[test]

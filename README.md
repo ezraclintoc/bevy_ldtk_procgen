@@ -65,9 +65,6 @@ FPS is capped by the recording monitor's 60 Hz vsync.*
 
 ### Planned
 
-- An 18px project. The crate is grid-agnostic and the 512px Mossy Cavern map
-  is tested locally (its art can't be redistributed), but no 18px map exists
-  yet.
 - Tag transition table wiring (`WeightConfig::tag_transition`).
 - Saving and loading a layout.
 - Hot reload of the `.ldtk` project.
@@ -162,17 +159,21 @@ nix develop
 
 ### Bundled assets
 
-`assets/kenney_tiny-dungeon_16px.png` is CC0 and ships with the repo, along with
-the 16px project the examples use.
+Two CC0 room catalogs ship with the repo, one folder per tileset pack:
 
-The Mossy Cavern tileset is not redistributable, so neither it nor the 512px map
-built on it is in this repository; both are kept local and gitignored. To build
-your own map on it, download [Mossy Cavern](https://maaot.itch.io/mossy-cavern) by
-Maaot (name your own price, free is fine) and place the 512px tileset at
-`assets/maaot_mossy-cavern_512px.png`. The 512px test
-(`local_512px_map_keeps_door_invariants`) runs when
-`assets/ezraclintoc_maaot-mossy-cavern_512px_variabledoors.ldtk` is present and
-skips otherwise.
+| Project | Grid | Rooms |
+|---|---|---|
+| `assets/tiny-dungeon/ezraclintoc_kenney-tiny-dungeon_16px_fixeddoors.ldtk` | 16px | 44 — the examples' default |
+| `assets/pixel-platformer-blocks/ezraclintoc_kenney-pixel-platformer-blocks_18px_fixeddoors.ldtk` | 18px | 23 — rock walls, sand floor; caps, corridors, bends, junctions, halls, caves |
+
+Run any example on the 18px one:
+
+```bash
+cargo run --release --example testing -- pixel-platformer-blocks/ezraclintoc_kenney-pixel-platformer-blocks_18px_fixeddoors.ldtk
+```
+
+18 is not a power of two, so the tests that load both catalogs catch any hardcoded
+tile size.
 
 ## Contributing
 
@@ -207,6 +208,5 @@ Licenses apply to the source code only. Bundled art assets carry their own terms
 ## Asset Credits
 
 - Tilesets:
-  - [Tiny Dungeon](https://kenney.nl/assets/tiny-dungeon) by [Kenney](https://kenney.nl) — `assets/kenney_tiny-dungeon_16px.png`, licensed [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
-  - [Pixel Platformer](https://kenney.nl/assets/pixel-platformer) by [Kenney](https://kenney.nl) — `assets/kenney_pixel-platformer_18px.png`, licensed [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). Used as the 18px test catalog, to keep tile-size assumptions honest.
-  - [Mossy Cavern](https://maaot.itch.io/mossy-cavern) by [Maaot](https://maaot.itch.io/) — **not bundled**, download it yourself (see [Bundled assets](#bundled-assets)). Free and commercial use permitted, modification permitted, credit appreciated but not required; redistribution, repackaging, and resale are not permitted, modified or otherwise — which is why the image is not committed here.
+  - [Tiny Dungeon](https://kenney.nl/assets/tiny-dungeon) by [Kenney](https://kenney.nl) — `assets/tiny-dungeon/`, licensed [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
+  - [Pixel Platformer Blocks](https://kenney.nl/assets/pixel-platformer-blocks) by [Kenney](https://kenney.nl) — `assets/pixel-platformer-blocks/`, licensed [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).

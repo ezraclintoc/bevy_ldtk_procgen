@@ -898,6 +898,10 @@ pub(crate) struct SpawnController {
     spent: u32,
     /// Judged frames since one last ran long.
     smooth: u32,
+    /// Tiles spawned in each of the last few frames, newest first: a spawn's
+    /// cost lands up to `SPAWN_EFFECT_FRAMES` later, so a long frame is
+    /// weighed against all of them, not just its own.
+    recent: [u32; SPAWN_EFFECT_FRAMES as usize + 1],
 }
 
 impl Default for SpawnController {
@@ -908,6 +912,7 @@ impl Default for SpawnController {
             baseline: None,
             quiet: u32::MAX,
             spent: 0,
+            recent: [0; SPAWN_EFFECT_FRAMES as usize + 1],
             smooth: 0,
         }
     }
@@ -925,7 +930,13 @@ impl SpawnController {
     #[allow(clippy::cast_precision_loss)] // tile budgets are far below 2^24
     pub(crate) fn update(&mut self, frame_ms: f32, min_tiles: u32, max_tiles: u32) -> u32 {
         let (min, max) = (min_tiles as f32, max_tiles.max(min_tiles) as f32);
-        let spent = std::mem::take(&mut self.spent) as f32;
+        let spent = std::mem::take(&mut self.spent);
+        self.recent.rotate_right(1);
+        if let Some(newest) = self.recent.first_mut() {
+            *newest = spent;
+        }
+        let recent = self.recent.iter().copied().max().unwrap_or(0) as f32;
+        let spent = spent as f32;
         if frame_ms.is_finite() && frame_ms > 0.0 {
             let baseline = *self.baseline.get_or_insert(frame_ms);
             if self.quiet > SPAWN_EFFECT_FRAMES {
@@ -951,16 +962,21 @@ impl SpawnController {
                 // stutter, and a tighter bar would pin the budget at its
                 // minimum.
                 if frame_ms > baseline + (baseline * 0.3 + 1.0).max(4.0) {
-                    // What actually ran long is what was spawned, not the
-                    // (possibly unused) budget.
-                    let cost = if spent > 0.0 {
-                        spent.min(self.tiles)
+                    if recent * 4.0 < self.tiles {
+                        // Spawning used under a quarter of a budget that
+                        // has run smoothly before: this spike is the game's
+                        // own (a heavy scene, a recorder), not the
+                        // spawner's. Cutting would stall loading for nothing,
+                        // so only hold the ceiling where it is for a while.
+                        self.smooth = 0;
                     } else {
-                        self.tiles
-                    };
-                    self.ceiling = (cost * 0.75).max(min);
-                    self.tiles = cost * 0.5;
-                    self.smooth = 0;
+                        // What actually ran long is what was spawned, not
+                        // the (possibly unused) budget.
+                        let cost = recent.min(self.tiles);
+                        self.ceiling = (cost * 0.75).max(min);
+                        self.tiles = cost * 0.5;
+                        self.smooth = 0;
+                    }
                 } else if spent * 2.0 >= self.tiles {
                     // The ceiling holds for a while after a long frame, so a
                     // long load probes it at most every couple of seconds,
@@ -1037,7 +1053,6 @@ pub(crate) fn sanitize_radii(catalog: Res<CatalogRes>, mut radii: ResMut<Streami
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generator::catalog::build_catalog;
 
     /// `room_count`/`doors_by_distance` are pure functions over `&Catalog`/
     /// `&Layout` despite living in the Bevy-facing file, so this uses the
@@ -1047,14 +1062,7 @@ mod tests {
     /// different kind of test than the rest of this crate has so far; that
     /// gap is real, not silently skipped.
     fn load_catalog() -> Catalog {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/ezraclintoc_kenney-tiny-dungeon_16px_fixeddoors.ldtk"
-        );
-        let raw = std::fs::read_to_string(path).expect("fixture must exist");
-        let project: bevy_ecs_ldtk::ldtk::LdtkJson =
-            serde_json::from_str(&raw).expect("fixture must be valid LDtk JSON");
-        build_catalog(&project).expect("bundled catalog should validate")
+        crate::generator::fixtures::catalog(crate::generator::fixtures::TINY_DUNGEON_16PX)
     }
 
     #[test]
@@ -1374,6 +1382,41 @@ mod tests {
             controller.spawned(40);
         }
         assert_eq!(budget, 512, "budget grew to {budget} on 40-tile frames");
+    }
+
+    /// The game hitching for its own reasons (a heavy scene, a screen
+    /// recorder, a GC in a script) while rooms only trickle in is not the
+    /// spawner's fault. Blaming those 40 tiles used to halve the budget to
+    /// 20, i.e. its minimum, and the ceiling then held it there: on a busy
+    /// machine loading stalled for seconds at a time.
+    #[test]
+    fn unrelated_hitches_do_not_collapse_the_budget() {
+        let fast = Machine {
+            base_ms: 3.0,
+            ms_per_tile: 0.0026,
+            vsync_ms: None,
+        };
+        let mut controller = SpawnController::default();
+        let mut last = 0;
+        for _ in 0..600 {
+            last = controller.update(fast.frame_ms(last), 32, 16_384);
+            controller.spawned(last);
+        }
+        let warmed = last;
+        let mut budget = 0;
+        for frame in 0..600 {
+            let frame_ms = if frame % 30 == 29 {
+                40.0
+            } else {
+                fast.frame_ms(40)
+            };
+            budget = controller.update(frame_ms, 32, 16_384);
+            controller.spawned(40);
+        }
+        assert!(
+            budget * 2 >= warmed,
+            "budget fell from {warmed} to {budget} on hitches it didn't cause"
+        );
     }
 
     /// Dragging the window from a 144 Hz display to a 60 Hz one mid-load:

@@ -167,13 +167,13 @@ Clippy is currently clean. A red run means you broke it.
 
 ## Assets
 
-| File | Grid | Committed? |
+One folder per tileset pack, each holding its sheets and the projects built on them.
+Tests load them through `src/generator/fixtures.rs`.
+
+| Folder | Grid | Contents |
 |---|---|---|
-| `assets/kenney_tiny-dungeon_16px.png` | 16px | Yes — CC0 |
-| `assets/kenney_pixel-platformer_18px.png` | 18px | Yes — CC0 |
-| `assets/maaot_mossy-cavern_512px.png` | 512px | **No** — license forbids redistribution |
-| `assets/ezraclintoc_kenney-tiny-dungeon_16px_fixeddoors.ldtk` | 16px | Yes |
-| `assets/ezraclintoc_maaot-mossy-cavern_512px_variabledoors.ldtk` | 512px | **No** — references the ungitted PNG above; kept as a local fixture only |
+| `assets/tiny-dungeon/` | 16px | Kenney Tiny Dungeon (CC0) sheet; `_fixeddoors` (44 rooms, the examples' default) and `_notileset` (headless e2e) projects |
+| `assets/pixel-platformer-blocks/` | 18px | Kenney Pixel Platformer Blocks (CC0) sheets in four materials; `_fixeddoors` project (23 rooms, rock walls on sand) |
 
 Rules:
 
@@ -181,11 +181,10 @@ Rules:
   packs (Maaot, Elthen) permit commercial use but forbid redistribution, which a public
   git repo does by definition. If an asset is not CC0, add it to `.gitignore` and
   document a download step in the README instead.
-- The three grid sizes are deliberate test coverage. 16 and 18 are both committed
-  because 18 is not a power of two and shares no factor structure with 16, so it flushes
-  out hardcoded `16`s and `>> 4`s that an 8px or 32px tileset would pass straight
-  through. 512px is the extreme case, available locally only.
-- Naming convention: `<author>_<pack>_<gridsize>px.png` for tilesets,
+- The two grid sizes are deliberate test coverage. 18 is not a power of two and shares
+  no factor structure with 16, so it flushes out hardcoded `16`s and `>> 4`s that an 8px
+  or 32px tileset would pass straight through.
+- Naming convention: `<author>_<pack>_<gridsize>px[_<material>].png` for tilesets,
   `<author>_<pack>_<gridsize>px_<variant>.ldtk` for projects.
 
 ## Conventions

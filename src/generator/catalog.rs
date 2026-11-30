@@ -899,12 +899,7 @@ mod tests {
     /// zero tags here — correct per the new schema, but this fixture cannot
     /// exercise tag resolution. It can exercise door/room/grid-size parsing.
     fn load_kenney_catalog() -> LdtkJson {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/ezraclintoc_kenney-tiny-dungeon_16px_fixeddoors.ldtk"
-        );
-        let raw = std::fs::read_to_string(path).expect("fixture must exist");
-        serde_json::from_str(&raw).expect("fixture must be valid LDtk JSON")
+        crate::generator::fixtures::project(crate::generator::fixtures::TINY_DUNGEON_16PX)
     }
 
     #[test]
@@ -914,6 +909,27 @@ mod tests {
 
         assert_eq!(catalog.grid_size(), 16);
         assert_eq!(catalog.len(), 44);
+    }
+
+    /// The 18px project marks every door twice, as a `Door` entity and as a
+    /// gap in `WallGrid`; both sources must find the same doors.
+    #[test]
+    fn parses_the_bundled_18px_catalog_from_either_door_source() {
+        use crate::generator::fixtures::{PLATFORMER_BLOCKS_18PX, project};
+        let project = project(PLATFORMER_BLOCKS_18PX);
+        let entities = build_catalog(&project).expect("18px catalog should validate");
+        let gaps = build_catalog_with(&project, &gap_source()).expect("gaps should validate");
+        assert_eq!(entities.grid_size(), 18);
+        assert_eq!(entities.len(), 23);
+        let sorted = |d: &RoomDef| {
+            let mut v = d.doors.clone();
+            v.sort_unstable_by_key(|d| (d.dir as u8, d.local_pos.x, d.local_pos.y, d.width));
+            v
+        };
+        for (a, b) in entities.iter().zip(gaps.iter()) {
+            assert_eq!(a.size, b.size, "level {}", a.identifier);
+            assert_eq!(sorted(a), sorted(b), "level {}", a.identifier);
+        }
     }
 
     #[test]

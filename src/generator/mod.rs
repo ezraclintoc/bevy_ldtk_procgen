@@ -11,6 +11,8 @@
 
 pub(crate) mod catalog;
 pub(crate) mod error;
+#[cfg(test)]
+pub(crate) mod fixtures;
 pub(crate) mod frontier;
 pub(crate) mod geom;
 pub(crate) mod layout;

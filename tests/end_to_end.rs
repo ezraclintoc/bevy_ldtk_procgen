@@ -121,7 +121,7 @@ fn headless_app(plugin: GeneratorPlugin) -> App {
     app
 }
 
-const MAP: &str = "ezraclintoc_kenney-tiny-dungeon_16px_notileset.ldtk";
+const MAP: &str = "tiny-dungeon/ezraclintoc_kenney-tiny-dungeon_16px_notileset.ldtk";
 
 #[test]
 fn streaming_generation_runs_end_to_end() {
