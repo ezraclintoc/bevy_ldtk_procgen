@@ -175,7 +175,7 @@ environment.
 
 ## Current Performance
 
-Release build, bundled 16px catalog (`ezraclintoc_kenney-tiny-dungeon_16px_fixeddoors.ldtk`).
+Release build, bundled 16px catalog (`assets/tiny-dungeon/ezraclintoc_kenney-tiny-dungeon_16px_fixeddoors.ldtk`).
 
 **Reach by target** (`bench_reach_by_target`, same method as the history table below:
 50 seeds, whole catalog unweighted, deterministic order):

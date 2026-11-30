@@ -110,17 +110,11 @@ mod tests {
     use rand::rngs::SmallRng;
 
     use super::*;
-    use crate::generator::catalog::build_catalog;
     use crate::generator::geom::TilePos;
     use crate::generator::place::{StartRoom, WeightParams, attempt_door, place_start_room};
 
     fn load_catalog() -> Catalog {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/ezraclintoc_kenney-tiny-dungeon_16px_fixeddoors.ldtk"
-        );
-        let raw = std::fs::read_to_string(path).unwrap();
-        build_catalog(&serde_json::from_str(&raw).unwrap()).unwrap()
+        crate::generator::fixtures::catalog(crate::generator::fixtures::TINY_DUNGEON_16PX)
     }
 
     /// Grows a dungeon from the origin, raising the reach through

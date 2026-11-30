@@ -17,9 +17,9 @@ use bevy_ldtk_procgen::prelude::*;
 /// first command-line argument to try another map:
 ///
 /// ```text
-/// cargo run --example full -- my_project_18px.ldtk
+/// cargo run --example testing -- pixel-platformer-blocks/ezraclintoc_kenney-pixel-platformer-blocks_18px_fixeddoors.ldtk
 /// ```
-pub const DEFAULT_MAP: &str = "ezraclintoc_kenney-tiny-dungeon_16px_fixeddoors.ldtk";
+pub const DEFAULT_MAP: &str = "tiny-dungeon/ezraclintoc_kenney-tiny-dungeon_16px_fixeddoors.ldtk";
 
 /// [`DEFAULT_MAP`], or the first command-line argument when one is given. A
 /// project that fails validation is reported through `GenerationFailed`, so
