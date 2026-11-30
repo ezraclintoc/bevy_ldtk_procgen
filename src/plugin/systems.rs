@@ -639,7 +639,7 @@ pub(crate) fn apply_regeneration(
     mut frontier: ResMut<OriginFrontierRes>,
     mut reach: ResMut<OriginReach>,
     mut cursor: ResMut<SpawnCursor>,
-    rooms: Query<(Entity, &RoomWorld)>,
+    rooms: Query<(Entity, &RoomWorld, Has<Announced>)>,
     mut despawned_events: MessageWriter<RoomDespawned>,
     mut commands: Commands,
 ) {
@@ -651,17 +651,27 @@ pub(crate) fn apply_regeneration(
 
     // Deterministic order (placement slot, not query order) — same reasoning
     // as culling's, so the `RoomDespawned` stream doesn't vary run to run.
-    let mut doomed: Vec<(u32, Entity, RoomId)> = rooms
+    let mut doomed: Vec<(u32, Entity, RoomId, TilePos, bool)> = rooms
         .iter()
-        .filter_map(|(entity, room_world)| {
+        .filter_map(|(entity, room_world, announced)| {
             let placement = layout.get(room_world.placement)?;
-            Some((room_world.placement.0, entity, placement.room))
+            Some((
+                room_world.placement.0,
+                entity,
+                placement.room,
+                placement.origin,
+                announced,
+            ))
         })
         .collect();
-    doomed.sort_by_key(|(slot, _, _)| *slot);
-    for (_, entity, room) in doomed {
+    doomed.sort_by_key(|(slot, ..)| *slot);
+    for (_, entity, room, at, announced) in doomed {
         commands.entity(entity).despawn();
-        despawned_events.write(RoomDespawned { room });
+        // Only rooms that were reported spawned are reported despawned, so
+        // the two streams pair up one to one.
+        if announced {
+            despawned_events.write(RoomDespawned { room, at, entity });
+        }
     }
 
     *layout = LayoutRes::default();
@@ -715,11 +725,50 @@ pub(crate) fn sync_entities(
         rate.tiles_per_frame = tiles_per_frame;
     }
 
+    // Cull first: a moving anchor frees entities before new ones are
+    // introduced. Deterministic order (placement index, not query order) so
+    // the `RoomDespawned` stream itself doesn't vary run to run.
+    let mut doomed: Vec<(u32, Entity, RoomId, TilePos, bool)> = Vec::new();
+    for (entity, room_world, announced, _) in rooms.iter() {
+        let Some(placement) = layout.get(room_world.placement) else {
+            continue;
+        };
+        let Some(def) = catalog.get(placement.room) else {
+            continue;
+        };
+        let rect = TileRect {
+            min: placement.origin,
+            size: def.size,
+        };
+        if should_cull(radii.culling, rect, &anchors, grid_size) {
+            doomed.push((
+                room_world.placement.0,
+                entity,
+                placement.room,
+                placement.origin,
+                announced.is_some(),
+            ));
+        }
+    }
+    doomed.sort_by_key(|(slot, ..)| *slot);
+    let culled: HashSet<Entity> = doomed.iter().map(|(_, entity, ..)| *entity).collect();
+    for (_, entity, room, at, announced) in doomed {
+        commands.entity(entity).despawn();
+        // Only rooms that were reported spawned are reported despawned, so
+        // the two streams pair up one to one.
+        if announced {
+            despawned_events.write(RoomDespawned { room, at, entity });
+        }
+    }
+
     // `RoomSpawned` fires when the room's entities actually exist: the
     // level child `bevy_ecs_ldtk` spawns has produced content of its own
     // (layers, entities). Until then the room root exists but is empty.
+    // After culling, so a room culled the frame its content arrives is
+    // never announced: a reader never gets RoomSpawned for a dead entity,
+    // and every RoomSpawned is followed by exactly one RoomDespawned.
     for (entity, room_world, announced, children) in rooms.iter() {
-        if announced.is_some() {
+        if announced.is_some() || culled.contains(&entity) {
             continue;
         }
         let Some(placement) = layout.get(room_world.placement) else {
@@ -739,31 +788,6 @@ pub(crate) fn sync_entities(
             at: placement.origin,
             entity,
         });
-    }
-
-    // Cull first: a moving anchor frees entities before new ones are
-    // introduced. Deterministic order (placement index, not query order) so
-    // the `RoomDespawned` stream itself doesn't vary run to run.
-    let mut doomed: Vec<(u32, Entity, RoomId)> = Vec::new();
-    for (entity, room_world, _, _) in rooms.iter() {
-        let Some(placement) = layout.get(room_world.placement) else {
-            continue;
-        };
-        let Some(def) = catalog.get(placement.room) else {
-            continue;
-        };
-        let rect = TileRect {
-            min: placement.origin,
-            size: def.size,
-        };
-        if should_cull(radii.culling, rect, &anchors, grid_size) {
-            doomed.push((room_world.placement.0, entity, placement.room));
-        }
-    }
-    doomed.sort_by_key(|(slot, _, _)| *slot);
-    for (_, entity, room) in doomed {
-        commands.entity(entity).despawn();
-        despawned_events.write(RoomDespawned { room });
     }
 
     // Spawn queue. Never a pass over the whole Layout: under a radius the
