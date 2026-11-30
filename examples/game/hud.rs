@@ -90,24 +90,34 @@ fn spawn_hud(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             top: Val::Px(46.0),
-            left: Val::Px(12.0),
+            left: Val::Px(10.0),
+            padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
             ..default()
         },
+        BackgroundColor(Color::srgba(0.05, 0.04, 0.07, 0.7)),
         Stats,
     ));
-    commands.spawn((
-        Text::new(""),
-        text(26.0),
-        TextLayout::justify(Justify::Center),
-        Node {
+    // A full-width row centres the toast; the toast itself is only as wide
+    // as its text, so its dark backing hugs the words.
+    commands
+        .spawn(Node {
             position_type: PositionType::Absolute,
-            top: Val::Percent(22.0),
+            top: Val::Percent(16.0),
             width: Val::Percent(100.0),
             justify_content: JustifyContent::Center,
             ..default()
-        },
-        ToastText,
-    ));
+        })
+        .with_child((
+            Text::new(""),
+            text(26.0),
+            TextLayout::justify(Justify::Center),
+            Node {
+                padding: UiRect::axes(Val::Px(16.0), Val::Px(6.0)),
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            ToastText,
+        ));
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -117,7 +127,7 @@ fn spawn_hud(mut commands: Commands) {
             height: Val::Px(MAP_SIZE),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
+        BackgroundColor(Color::srgba(0.05, 0.04, 0.07, 0.8)),
         MapPanel,
     ));
 }
@@ -188,20 +198,23 @@ fn update_stats(
 fn update_toast(
     time: Res<Time>,
     mut toast: ResMut<Toast>,
-    mut text: Query<(&mut Text, &mut TextColor), With<ToastText>>,
+    mut text: Query<(&mut Text, &mut TextColor, &mut BackgroundColor), With<ToastText>>,
 ) {
     toast.life -= time.delta_secs();
-    let Ok((mut text, mut color)) = text.single_mut() else {
+    let Ok((mut text, mut color, mut backing)) = text.single_mut() else {
         return;
     };
     if toast.life <= 0.0 {
         text.0.clear();
+        backing.0 = Color::NONE;
         return;
     }
     if text.0 != toast.text {
         text.0.clone_from(&toast.text);
     }
-    color.0 = Color::srgba(1.0, 0.95, 0.8, toast.life.min(1.0));
+    let alpha = toast.life.min(1.0);
+    color.0 = Color::srgba(1.0, 0.95, 0.8, alpha);
+    backing.0 = Color::srgba(0.05, 0.04, 0.07, 0.75 * alpha);
 }
 
 /// Visited rooms, the rune and ladder once their room has been seen, and the
@@ -340,7 +353,7 @@ fn show_title(mut commands: Commands, best: Res<Best>) {
         format!(
             "Each floor hides a rune. Find it, then take the ladder down.\n\
              How deep can you go?\n\n\
-             WASD move   ·   Arrows / Space swing   ·   Shift dash\n\n\
+             WASD move   |   Arrows / Space swing   |   Shift dash\n\n\
              Press Enter to begin{best}"
         ),
     );
@@ -358,7 +371,7 @@ fn show_game_over(mut commands: Commands, run: Res<Run>, mut best: ResMut<Best>)
         &mut commands,
         "YOU DIED",
         format!(
-            "Depth {}   ·   Gold {}   ·   Monsters slain {}\n\nScore {score}{record}\n\n\
+            "Depth {}   |   Gold {}   |   Monsters slain {}\n\nScore {score}{record}\n\n\
              Press Enter to delve again",
             run.depth, run.gold, run.kills
         ),

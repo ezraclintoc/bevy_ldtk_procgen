@@ -82,6 +82,10 @@ fn main() {
         .add_plugins(
             GeneratorPlugin::new(MAP, VIEW_RADIUS)
                 .with_generation_radius(WHOLE_FLOOR)
+                // Every floor starts at the origin, wherever the player
+                // stood on the last one, and a seed always gives the same
+                // floor.
+                .with_order(GenerationOrder::FromOrigin)
                 .with_max_rooms(14, CountBy::All),
         )
         .insert_resource(ClearColor(Color::srgb(0.06, 0.05, 0.08)))

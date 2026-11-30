@@ -298,14 +298,23 @@ impl Walkable {
 
 /// Interior tiles of a placed room: walkable, and with no wall in the 8
 /// around them, so whatever stands there isn't wedged into a corner.
-pub(crate) fn open_tiles(grid: &RoomGrid, def: &RoomDef, origin: TilePos) -> Vec<IVec2> {
+/// Floor tiles of a room, off its outer edge (where the doors are), with at
+/// least `clearance` free tiles all round: 0 for anything that walks (2-wide
+/// halls qualify), 1 for a chest that must not block a corridor.
+pub(crate) fn open_tiles(
+    grid: &RoomGrid,
+    def: &RoomDef,
+    origin: TilePos,
+    clearance: i32,
+) -> Vec<IVec2> {
     let origin = IVec2::new(origin.x, origin.y);
     let mut out = Vec::new();
-    for y in 0..def.size.height as i32 {
-        for x in 0..def.size.width as i32 {
+    for y in 1..def.size.height as i32 - 1 {
+        for x in 1..def.size.width as i32 - 1 {
             let local = IVec2::new(x, y);
+            let r = clearance;
             let clear =
-                (-1..=1).all(|dy| (-1..=1).all(|dx| !grid.solid(local + IVec2::new(dx, dy))));
+                (-r..=r).all(|dy| (-r..=r).all(|dx| !grid.solid(local + IVec2::new(dx, dy))));
             if clear {
                 out.push(origin + local);
             }

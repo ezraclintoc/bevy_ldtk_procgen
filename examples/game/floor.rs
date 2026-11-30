@@ -4,8 +4,9 @@
 //! [`Regenerate`] with the floor's own seed throws the last one away. When
 //! the generator reports [`GenerationSettled`] the floor is complete, and the
 //! game finishes it: doors left open at the ceiling are bricked up, the
-//! walkable map is built, and the rune and the ladder are placed in the two
-//! rooms furthest apart.
+//! walkable map is built, the rune goes at the far end by walking distance
+//! and the ladder far from both it and the start. A floor that closed up
+//! much smaller than asked for is rerolled with the next seed.
 //!
 //! What happens in a room (enemies killed, chest opened) is stored by the
 //! room's placement origin, never on its entities: rooms far from the player
@@ -102,6 +103,10 @@ pub(crate) struct Floor {
     pub has_rune: bool,
     /// Door tiles that led nowhere and were bricked up.
     pub sealed: HashSet<IVec2>,
+    /// Rooms this floor asked the generator for.
+    pub target_rooms: usize,
+    /// How many times this floor came out too small and was rerolled.
+    pub rerolls: u32,
 }
 
 /// Ask for a new floor at `Run::depth`.
@@ -124,9 +129,19 @@ pub(crate) fn plugin(app: &mut App) {
         .insert_resource(Run::new(0))
         .add_message::<NewFloor>()
         .add_systems(OnEnter(Screen::Playing), begin_run)
+        // Before the generator's systems, so the new MaxRooms, start room
+        // and Regenerate all land together in the same frame.
         .add_systems(
             Update,
-            (start_floor, collect_abandoned, finish_floor)
+            start_floor
+                .before(GenerationSet::Weights)
+                .run_if(in_state(GenerationState::Ready)),
+        )
+        // After them (PostUpdate), so every DoorAbandoned and the settle of
+        // the frame are seen together.
+        .add_systems(
+            PostUpdate,
+            (collect_abandoned, finish_floor)
                 .chain()
                 .run_if(in_state(GenerationState::Ready)),
         )
@@ -136,8 +151,13 @@ pub(crate) fn plugin(app: &mut App) {
         );
 }
 
-fn begin_run(mut run: ResMut<Run>, mut new_floor: MessageWriter<NewFloor>) {
+fn begin_run(
+    mut run: ResMut<Run>,
+    mut floor: ResMut<Floor>,
+    mut new_floor: MessageWriter<NewFloor>,
+) {
     *run = Run::new(rand::random());
+    floor.ready = false;
     new_floor.write(NewFloor);
 }
 
@@ -165,15 +185,15 @@ fn start_floor(
         commands.entity(entity).try_despawn();
     }
     let seed = run.floor_seed();
+    let rooms =
+        (FIRST_FLOOR_ROOMS + ROOMS_PER_DEPTH * (run.depth as usize - 1)).min(MAX_FLOOR_ROOMS);
     *floor = Floor {
         seed,
         awaiting: true,
+        target_rooms: rooms,
         ..default()
     };
     *walkable = Walkable::default();
-
-    let rooms =
-        (FIRST_FLOOR_ROOMS + ROOMS_PER_DEPTH * (run.depth as usize - 1)).min(MAX_FLOOR_ROOMS);
     ceiling.0 = Some((rooms, CountBy::All));
 
     // Begin in one of the authored spawn rooms, a different one per floor.
@@ -203,10 +223,16 @@ fn start_floor(
 /// fit) is a gap into nothing; brick it up like the ceiling's leftovers.
 fn collect_abandoned(
     mut abandoned: MessageReader<DoorAbandoned>,
+    generated: Res<GenerationSeed>,
     layout: Res<LayoutRes>,
     catalog: Res<CatalogRes>,
     mut floor: ResMut<Floor>,
 ) {
+    // Doors of the previous floor's dungeon are none of this floor's business.
+    if generated.0 != floor.seed || !floor.awaiting {
+        abandoned.clear();
+        return;
+    }
     for event in abandoned.read() {
         let Some((_, placement)) = layout.placement_at(&catalog, event.at) else {
             continue;
@@ -251,16 +277,34 @@ fn finish_floor(
     mut floor: ResMut<Floor>,
     mut walkable: ResMut<Walkable>,
     mut player: Query<&mut Transform, With<Player>>,
+    mut regenerate: MessageWriter<Regenerate>,
     mut commands: Commands,
 ) {
+    // Room grids load a frame or two after the catalog; keep the settle
+    // message until they have.
+    if !rooms.is_loaded() {
+        return;
+    }
     let settled = settled.read().count() > 0;
-    if !settled || !floor.awaiting || !rooms.is_loaded() {
+    if !settled || !floor.awaiting {
         return;
     }
     if seed.0 != floor.seed || layout.placed_count() == 0 {
         return;
     }
     let grid = catalog.grid_size() as f32;
+
+    // Closure bias can seal a dungeon well short of its ceiling. A tiny
+    // floor is over in seconds, so reroll it (a few times at most).
+    if layout.placed_count() * 10 < floor.target_rooms * 7 && floor.rerolls < 4 {
+        floor.rerolls += 1;
+        floor.seed = floor.seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        floor.sealed.clear();
+        regenerate.write(Regenerate {
+            seed: Some(floor.seed),
+        });
+        return;
+    }
 
     // Doors still open at the ceiling lead nowhere.
     for (_, open) in layout.open_doors() {
@@ -298,14 +342,17 @@ fn finish_floor(
             ))
         })
         .collect();
-    let Some(&(start_id, start, _)) = centers.first() else {
+    let Some(&(start_id, start_centre, _)) = centers.first() else {
         return;
     };
+    // A room's centre can be a pillar; walk from real floor.
+    let start = walkable.nearest_floor(start_centre).unwrap_or(start_centre);
     let from_start = walkable.walk_distances(start);
+    // Vaults are never on the route: their chests stay optional detours.
     let farthest = |dist: &dyn Fn(PlacementId) -> u32, prefer: Role, skip: &[PlacementId]| {
         centers
             .iter()
-            .filter(|(id, _, _)| *id != start_id && !skip.contains(id))
+            .filter(|(id, _, role)| *id != start_id && *role != Role::Vault && !skip.contains(id))
             .max_by_key(|(id, _, role)| {
                 let d = dist(*id);
                 if *role == prefer { d + d / 3 } else { d }
@@ -314,9 +361,11 @@ fn finish_floor(
     };
     let rune = farthest(
         &|id| from_start.get(&id).copied().unwrap_or(0),
-        Role::Vault,
+        Role::Arena,
         &[],
-    );
+    )
+    // Nothing but the start room and vaults: the rune waits at the start.
+    .or(Some((start_id, start)));
     let from_rune = rune
         .map(|(_, at)| walkable.walk_distances(at))
         .unwrap_or_default();
@@ -326,7 +375,7 @@ fn finish_floor(
             let b = from_rune.get(&id).copied().unwrap_or(0);
             a.min(b)
         },
-        Role::Arena,
+        Role::Hall,
         &rune.map(|r| vec![r.0]).unwrap_or_default(),
     );
     // A floor too small for two rooms past the start: the ladder sits by
@@ -346,9 +395,7 @@ fn finish_floor(
     if let Some((id, at)) = rune {
         floor.rune_room = Some(id);
         floor.rune_at = layout.get(id).map(|p| p.origin);
-        let at = walkable
-            .nearest_floor(at + Vec2::new(grid, 0.0))
-            .unwrap_or(at);
+        let at = walkable.nearest_floor(at).unwrap_or(at);
         commands.spawn((
             {
                 let mut sprite = sheet.sprite(cell::RUNE, grid);
@@ -363,9 +410,8 @@ fn finish_floor(
 
     for mut transform in &mut player {
         let here = transform.translation.truncate();
-        if let Some(at) = walkable.nearest_floor(here) {
-            transform.translation = at.extend(transform.translation.z);
-        }
+        let at = walkable.nearest_floor(here).unwrap_or(start);
+        transform.translation = at.extend(transform.translation.z);
     }
     floor.awaiting = false;
     floor.ready = true;

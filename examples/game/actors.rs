@@ -92,16 +92,24 @@ impl Kind {
 
     /// The kinds that can appear at `depth`, with how common each is.
     fn roster(depth: u32) -> Vec<(Kind, f32)> {
-        let mut out = vec![(Kind::Slime, 3.0), (Kind::Bat, 2.0)];
+        // Each kind arrives rare and grows common, so no floor is a wall.
+        let ramp = |from: u32, full: f32| {
+            let steps = depth.saturating_sub(from) as f32;
+            (full * (0.4 + 0.3 * steps)).min(full)
+        };
+        let mut out = vec![
+            (Kind::Slime, 3.0),
+            (Kind::Bat, 2.0),
+            (Kind::Spider, ramp(1, 2.0)),
+        ];
         if depth >= 2 {
-            out.push((Kind::Spider, 2.0));
+            out.push((Kind::Wizard, ramp(2, 1.5)));
         }
         if depth >= 3 {
-            out.push((Kind::Wizard, 1.5));
-            out.push((Kind::Ghost, 1.0));
+            out.push((Kind::Ghost, ramp(3, 1.0)));
         }
-        if depth >= 4 {
-            out.push((Kind::Cyclops, 0.6));
+        if depth >= 5 {
+            out.push((Kind::Cyclops, ramp(5, 0.6)));
         }
         out
     }
@@ -402,7 +410,8 @@ fn swing_sword(
                     epos,
                     grid,
                     run.depth,
-                    enemy_entity.to_bits(),
+                    // Per floor, room and monster: the same seed drops the same loot.
+                    floor.seed ^ room_salt(enemy.room) ^ (enemy.slot as u64 + 1),
                 );
             }
         }
@@ -444,9 +453,17 @@ fn spawn_pickup(commands: &mut Commands, sheet: &Sheet, at: Vec2, grid: f32, pic
 /// Fills each room as it spawns, from its saved state, creating that state
 /// the first time the room is seen.
 #[allow(clippy::too_many_arguments)]
+/// Rooms that spawn before the floor is finished wait here: until then the
+/// game doesn't know which room holds the rune, and that one is guarded.
+#[derive(Default)]
+struct Pending(Vec<RoomSpawned>);
+
+#[allow(clippy::too_many_arguments)]
 fn populate_rooms(
     mut spawned: MessageReader<RoomSpawned>,
+    mut pending: Local<Pending>,
     rooms_alive: Query<(), With<LevelSet>>,
+    generated: Res<GenerationSeed>,
     catalog: Res<CatalogRes>,
     rooms: Res<Rooms>,
     run: Res<Run>,
@@ -455,9 +472,20 @@ fn populate_rooms(
     mut commands: Commands,
 ) {
     let grid = catalog.grid_size() as f32;
-    for event in spawned.read() {
-        // A room from the previous floor, reported a frame late.
-        if !rooms_alive.contains(event.entity) || floor.seed == 0 {
+    // Only rooms of the dungeon this floor asked for: `Regenerate` replaces
+    // the seed and the rooms in one step, so the seed tells old from new.
+    if generated.0 != floor.seed {
+        pending.0.clear();
+        spawned.clear();
+        return;
+    }
+    pending.0.extend(spawned.read().copied());
+    if !floor.ready {
+        return;
+    }
+    for event in std::mem::take(&mut pending.0) {
+        // Culled again before the floor was ready.
+        if !rooms_alive.contains(event.entity) {
             continue;
         }
         let Some(def) = catalog.get(event.room) else {
@@ -467,11 +495,17 @@ fn populate_rooms(
         let seed = floor.seed;
         let guarded = floor.rune_at == Some(event.at);
         let state = floor.rooms.entry(event.at).or_insert_with(|| {
-            let tiles = rooms
-                .grid(event.room)
-                .map(|g| open_tiles(g, def, event.at))
-                .unwrap_or_default();
-            new_room_state(&tiles, role, guarded, run.depth, seed, event.at, grid)
+            let grid_of = rooms.grid(event.room);
+            let tiles = |clearance| {
+                grid_of
+                    .map(|g| open_tiles(g, def, event.at, clearance))
+                    .unwrap_or_default()
+            };
+            let spots = Spots {
+                walk: tiles(0),
+                wide: tiles(1),
+            };
+            new_room_state(&spots, role, guarded, run.depth, seed, event.at, grid)
         });
         for (slot, &(kind, at, alive)) in state.enemies.iter().enumerate() {
             if !alive {
@@ -524,8 +558,21 @@ fn populate_rooms(
 #[derive(Component)]
 struct RoomLocal(Vec2);
 
+/// Mixes a placement origin into a seed, so each room rolls its own dice.
+fn room_salt(at: TilePos) -> u64 {
+    (i64::from(at.x) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (i64::from(at.y) as u64).rotate_left(29)
+}
+
+/// Where things can go in a room: anywhere that walks, or with room around
+/// it (a chest must not plug a corridor).
+struct Spots {
+    walk: Vec<IVec2>,
+    wide: Vec<IVec2>,
+}
+
 fn new_room_state(
-    tiles: &[IVec2],
+    spots: &Spots,
     role: Role,
     guarded: bool,
     depth: u32,
@@ -533,33 +580,45 @@ fn new_room_state(
     at: TilePos,
     grid: f32,
 ) -> RoomState {
-    let salt = (i64::from(at.x) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-        ^ (i64::from(at.y) as u64).rotate_left(29);
-    let mut rng = SmallRng::seed_from_u64(seed ^ salt);
-    let mut free: Vec<IVec2> = tiles.to_vec();
-    let mut take = |rng: &mut SmallRng| -> Option<Vec2> {
-        if free.is_empty() {
+    let mut rng = SmallRng::seed_from_u64(seed ^ room_salt(at));
+    let centre = |tile: IVec2| (tile.as_vec2() + 0.5) * grid;
+    let pick = |rng: &mut SmallRng, from: &mut Vec<IVec2>| -> Option<IVec2> {
+        if from.is_empty() {
             return None;
         }
-        let i = rng.random_range(0..free.len());
-        let tile = free.swap_remove(i);
-        Some((tile.as_vec2() + 0.5) * grid)
+        let i = rng.random_range(0..from.len());
+        Some(from.swap_remove(i))
     };
+    // The chest first, from the roomy spots; monsters then avoid its tile.
+    let mut wide = spots.wide.clone();
+    let chest = if role == Role::Vault {
+        pick(&mut rng, &mut wide)
+    } else {
+        None
+    };
+    let mut walk: Vec<IVec2> = spots
+        .walk
+        .iter()
+        .copied()
+        .filter(|t| Some(*t) != chest)
+        .collect();
+
     let depth_n = depth as usize;
     let count = match role {
         Role::Spawn => 0,
+        // Corridors: roughly every other one on depth 1, nearly all deeper.
         Role::Hall => {
-            usize::from(rng.random::<f32>() < (0.4 + 0.08 * depth as f32).min(0.9))
-                + usize::from(depth >= 3 && rng.random::<f32>() < 0.3)
+            usize::from(rng.random::<f32>() < (0.45 + 0.06 * depth as f32).min(0.85))
+                + usize::from(depth >= 4 && rng.random::<f32>() < 0.25)
         }
         Role::Arena => 2 + rng.random_range(0..=(1 + depth_n / 2).min(4)),
         Role::Vault => 1 + depth_n / 3,
-    } + if guarded { 2 + depth_n / 2 } else { 0 };
+    } + if guarded { 3 + depth_n / 2 } else { 0 };
     let roster = Kind::roster(depth);
     let total: f32 = roster.iter().map(|(_, w)| w).sum();
     let mut enemies = Vec::new();
     for _ in 0..count {
-        let Some(pos) = take(&mut rng) else {
+        let Some(tile) = pick(&mut rng, &mut walk) else {
             break;
         };
         let mut roll = rng.random_range(0.0..total.max(f32::EPSILON));
@@ -571,13 +630,12 @@ fn new_room_state(
             }
             roll -= w;
         }
-        enemies.push((kind, pos, true));
+        enemies.push((kind, centre(tile), true));
     }
-    let chest = (role == Role::Vault)
-        .then(|| take(&mut rng))
-        .flatten()
-        .map(|p| (p, false));
-    RoomState { enemies, chest }
+    RoomState {
+        enemies,
+        chest: chest.map(|t| (centre(t), false)),
+    }
 }
 
 /// Monsters whose room was culled leave with it; their state says they're
@@ -849,7 +907,7 @@ fn open_chests(
         }
         let gold = 8 + 6 * run.depth;
         run.gold += gold;
-        let mut rng = SmallRng::seed_from_u64(floor.seed ^ u64::from(run.gold));
+        let mut rng = SmallRng::seed_from_u64(floor.seed ^ room_salt(chest.room) ^ 0xC4E5);
         let roll: f32 = rng.random();
         let message = if roll < 0.35 {
             run.sword += 1;
