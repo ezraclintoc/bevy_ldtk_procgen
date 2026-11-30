@@ -53,8 +53,8 @@ fn cells_touching(cell_size: u32, rect: TileRect) -> impl Iterator<Item = (i32, 
     let max = rect.max();
     let min_cx = rect.min.x.div_euclid(size);
     let min_cy = rect.min.y.div_euclid(size);
-    let max_cx = (max.x - 1).div_euclid(size);
-    let max_cy = (max.y - 1).div_euclid(size);
+    let max_cx = max.x.saturating_sub(1).div_euclid(size);
+    let max_cy = max.y.saturating_sub(1).div_euclid(size);
     (min_cy..=max_cy).flat_map(move |cy| (min_cx..=max_cx).map(move |cx| (cx, cy)))
 }
 

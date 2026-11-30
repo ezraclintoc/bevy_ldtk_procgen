@@ -162,7 +162,8 @@ impl Layout {
     /// Every placement whose spatial-hash cell overlaps `rect` — a
     /// broad-phase result, not an exact-overlap one; the caller still needs
     /// `geom::overlaps` against each candidate's real bounds. Empty before
-    /// the first `commit` (no index yet, nothing placed yet either).
+    /// the first `commit` (no index yet, nothing placed yet either). Cost
+    /// grows with `rect`'s area, so keep it near the region you care about.
     pub fn nearby(&self, rect: TileRect) -> Vec<PlacementId> {
         self.placements_index
             .as_ref()

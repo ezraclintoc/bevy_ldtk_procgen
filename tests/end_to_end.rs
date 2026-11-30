@@ -320,3 +320,58 @@ fn fixed_spawn_budget_caps_tiles_per_frame() {
     }
     assert_eq!(app.world().resource::<SpawnRate>().tiles_per_frame, BUDGET);
 }
+
+/// Anchors are consumer transforms, so they can be anywhere a float can be:
+/// a physics blow-up, a teleport bug. None of it may panic the host app.
+/// (Debug builds check integer overflow, so this test catches wrapping too.)
+///
+/// The test app has no `TransformPlugin`, so `GlobalTransform` is written
+/// directly: it is what the generator reads.
+#[test]
+fn extreme_anchor_positions_never_panic() {
+    let orders = [GenerationOrder::NearestAnchor, GenerationOrder::FromOrigin];
+    let xs = [f32::INFINITY, f32::NAN, -1.0e12];
+    for (order, x) in orders.into_iter().flat_map(|o| xs.map(|x| (o, x))) {
+        let mut app = headless_app(
+            GeneratorPlugin::new(MAP, 800.0)
+                .with_seed(5)
+                .with_order(order),
+        );
+        app.world_mut().spawn((
+            GlobalTransform::from_translation(Vec3::new(x, -x, 0.0)),
+            GenerationAnchor,
+        ));
+        // Loading is wall-clock time; wait for it rather than count frames.
+        for _ in 0..20_000 {
+            app.update();
+            if app.world().resource::<LayoutRes>().placed_count() > 0 {
+                break;
+            }
+        }
+        for _ in 0..50 {
+            app.update();
+        }
+        assert_ne!(
+            app.world().resource::<State<GenerationState>>().get(),
+            &GenerationState::Failed,
+            "anchor at {x}, {order:?}"
+        );
+        // The sane anchor at the origin is served whenever generation can
+        // reach it: always under FromOrigin, and under NearestAnchor when
+        // the bad anchor was dropped (NaN) rather than sorted first.
+        if order == GenerationOrder::FromOrigin || x.is_nan() {
+            let around_origin = TileRect {
+                min: TilePos { x: -50, y: -50 },
+                size: TileSize {
+                    width: 100,
+                    height: 100,
+                },
+            };
+            let layout = app.world().resource::<LayoutRes>();
+            assert!(
+                !layout.nearby(around_origin).is_empty(),
+                "anchor at {x}, {order:?}: nothing near the origin"
+            );
+        }
+    }
+}

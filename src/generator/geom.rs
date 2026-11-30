@@ -30,6 +30,11 @@ pub struct OpenDoorId {
 /// A tile coordinate in `generator/`'s y-up frame. Integer everywhere on
 /// purpose: two integer adds replace the old float comparisons, so no epsilon
 /// and no `float_cmp`.
+///
+/// `+` and `-` saturate at the ends of `i32` instead of overflowing. The
+/// plugin keeps every coordinate it makes far from them (anchors are held
+/// within 2^28 tiles), so in practice this only matters for coordinates
+/// you build yourself.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct TilePos {
     /// Column, increasing to the right.
@@ -43,8 +48,8 @@ impl std::ops::Add for TilePos {
 
     fn add(self, rhs: TilePos) -> TilePos {
         TilePos {
-            x: self.x + rhs.x,
-            y: self.y + rhs.y,
+            x: self.x.saturating_add(rhs.x),
+            y: self.y.saturating_add(rhs.y),
         }
     }
 }
@@ -54,8 +59,8 @@ impl std::ops::Sub for TilePos {
 
     fn sub(self, rhs: TilePos) -> TilePos {
         TilePos {
-            x: self.x - rhs.x,
-            y: self.y - rhs.y,
+            x: self.x.saturating_sub(rhs.x),
+            y: self.y.saturating_sub(rhs.y),
         }
     }
 }
@@ -92,11 +97,13 @@ pub struct TileRect {
 impl TileRect {
     /// The exclusive far corner: the first tile *past* the rectangle. With
     /// [`overlaps`]'s strict `<`, two rooms sharing a wall this way do not
-    /// overlap.
+    /// overlap. Saturates at `i32::MAX` rather than overflowing.
     pub fn max(self) -> TilePos {
+        let extend =
+            |from: i32, by: u32| i32::try_from(i64::from(from) + i64::from(by)).unwrap_or(i32::MAX);
         TilePos {
-            x: self.min.x + self.size.width as i32,
-            y: self.min.y + self.size.height as i32,
+            x: extend(self.min.x, self.size.width),
+            y: extend(self.min.y, self.size.height),
         }
     }
 
@@ -112,13 +119,19 @@ impl TileRect {
     /// a room is "near" an anchor by its closest corner,
     /// not its center.
     pub fn distance_to(self, pos: TilePos) -> f32 {
+        // i64: the gap between two i32s can exceed i32.
+        let gap = |lo: i32, hi: i32, at: i32| {
+            (i64::from(lo) - i64::from(at))
+                .max(i64::from(at) - i64::from(hi))
+                .max(0) as f32
+        };
         let max = self.max();
-        let dx = (self.min.x - pos.x).max(pos.x - max.x).max(0) as f32;
-        let dy = (self.min.y - pos.y).max(pos.y - max.y).max(0) as f32;
+        let dx = gap(self.min.x, max.x, pos.x);
+        let dy = gap(self.min.y, max.y, pos.y);
         (dx * dx + dy * dy).sqrt()
     }
 
-    /// The smallest rect covering both.
+    /// The smallest rect covering both. Its size saturates at `u32::MAX`.
     pub fn union(self, other: TileRect) -> TileRect {
         let (a, b) = (self.max(), other.max());
         let min = TilePos {
@@ -132,8 +145,8 @@ impl TileRect {
         TileRect {
             min,
             size: TileSize {
-                width: (max.x - min.x).unsigned_abs(),
-                height: (max.y - min.y).unsigned_abs(),
+                width: span(min.x, max.x),
+                height: span(min.y, max.y),
             },
         }
     }
@@ -152,6 +165,11 @@ impl TileRect {
             },
         }
     }
+}
+
+/// `hi - lo` as a size, without overflowing i32.
+fn span(lo: i32, hi: i32) -> u32 {
+    u32::try_from((i64::from(hi) - i64::from(lo)).max(0)).unwrap_or(u32::MAX)
 }
 
 /// Strict `<`: two rects sharing only an edge do not overlap.
@@ -202,6 +220,41 @@ impl Dir {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Debug builds check overflow, so these fail loudly if any of it wraps.
+    #[test]
+    fn geometry_at_the_edge_of_i32_saturates() {
+        let edge = TileRect {
+            min: TilePos {
+                x: i32::MAX,
+                y: i32::MIN,
+            },
+            size: TileSize {
+                width: 4,
+                height: 4,
+            },
+        };
+        assert_eq!(
+            edge.max(),
+            TilePos {
+                x: i32::MAX,
+                y: i32::MIN + 4
+            }
+        );
+        let far = TilePos {
+            x: i32::MIN,
+            y: i32::MAX,
+        };
+        assert!(edge.distance_to(far) > 4.0e9);
+        assert_eq!(
+            far - edge.min,
+            TilePos {
+                x: i32::MIN,
+                y: i32::MAX
+            }
+        );
+        assert_eq!(far + far, far);
+    }
 
     fn rect() -> TileRect {
         TileRect {
