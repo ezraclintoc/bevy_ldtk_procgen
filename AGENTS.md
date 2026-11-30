@@ -2,17 +2,16 @@
 
 Guidance for AI coding agents working in this repository.
 
-## Read `DESIGN.md` and `ARCHITECTURE.md` first
+## Design documents
 
-`DESIGN.md` is the contract with a consumer of the generator: inputs, outputs,
-guarantees. `ARCHITECTURE.md` is the implementation map: module layout, concrete
-types, the placement algorithm. Where this file disagrees with either of them about
-intended behaviour, they win and this file is the thing to fix.
+In every clone: the crate docs in `src/lib.rs` (the consumer contract, mostly doctests)
+and `spec.md` (the placement algorithm, plus a performance log). Read them first.
 
-Both are **local-only** (gitignored), so a fresh clone won't have them. Without them,
-the committed equivalents are the crate docs in `src/lib.rs` (the consumer contract,
-mostly doctests) and `spec.md` (the algorithm, plus a performance log). The `§`
-references below point into `DESIGN.md`.
+The maintainer also keeps `DESIGN.md` (the contract in full) and `ARCHITECTURE.md` (the
+implementation map) **locally**; they are gitignored. If you have them, they win where
+this file disagrees about intended behaviour, and this file is the thing to fix. The
+`§` references below point into `DESIGN.md`; without it, flag any disagreement between
+this file, `src/lib.rs` and `spec.md` instead of resolving it yourself.
 
 ## What this is
 
@@ -20,14 +19,13 @@ references below point into `DESIGN.md`.
 procedurally connects LDtk levels into a dungeon at runtime. There are no `[[bin]]`
 targets.
 
-**Status:** 0.1.0 is published on crates.io. The rewrite described by `DESIGN.md` is
-implemented; work now is fixes and the 0.2 API.
+**Status:** 0.1.0 is published on crates.io. The rewrite is implemented; work now is fixes and the 0.2 API.
 
 ## Layout of the tree
 
 | Path | What |
 |---|---|
-| `src/generator/` | Pure Rust, no Bevy: `Catalog`, `Layout`, placement, weights, spatial hash. Unit-tested against the bundled LDtk projects. |
+| `src/generator/` | No Bevy ECS (it reads `bevy_ecs_ldtk`'s `LdtkJson` types, nothing else): `Catalog`, `Layout`, placement, weights, spatial hash. Unit-tested against the bundled LDtk projects. |
 | `src/plugin/` | The Bevy layer: `GeneratorPlugin`, resources, messages, the per-frame systems. |
 | `src/lib.rs` | Crate docs (the consumer guide) and the prelude. |
 | `tests/end_to_end.rs` | Headless app tests (`MinimalPlugins`, no GPU). No `TransformPlugin`: write `GlobalTransform` directly when a test moves an anchor. |
@@ -96,19 +94,24 @@ otherwise-reasonable code.
 ### Generation is synchronous
 
 **This reverses the previous architecture.** Placement runs on the main thread inside a
-per-frame time budget (`DESIGN.md` §5). It is *not* on `AsyncComputeTaskPool`.
+per-frame `PlacementBudget` (`DESIGN.md` §5): a room count under the default
+`GenerationOrder::NearestAnchor`, so a seed doesn't depend on machine speed, and a time
+cap under `FromOrigin`. It is *not* on `AsyncComputeTaskPool`.
 
 If you find guidance anywhere — an old commit message, a stale comment, an earlier
 version of this file — saying generation must stay off the main thread, that guidance is
-obsolete. Measured cost was 39–48 µs per room, roughly flat to 1000 rooms; the frame-time
-problem was `bevy_ecs_ldtk` spawning tilemap entities, which is throttled separately.
+obsolete. Placement costs microseconds per room (current numbers are in `spec.md`'s
+benchmark log); the frame-time problem was `bevy_ecs_ldtk` spawning tilemap entities, which is throttled separately.
 
 Going synchronous is what lets meta-generation read live world state with no snapshotting
 and no `Send + Sync` bounds, and makes determinism trivial instead of something to defend.
 
 ## Environment
 
-NixOS host. The flake provides everything; do not expect system-wide Rust to match.
+The flake's devShell is the supported environment (NixOS, or any host with Nix); it
+provides everything, so do not expect system-wide Rust to match. Without Nix you need
+the system libraries below findable by `pkg-config` and, to run a window,
+`LD_LIBRARY_PATH`.
 
 ```bash
 nix develop          # cargo, rustc, rust-analyzer, clippy, rustfmt, prek, typos
@@ -128,6 +131,7 @@ copy a multi-gigabyte target directory into the Nix store.
 ```bash
 cargo test                                    # headless, no GPU needed
 cargo clippy --all-targets --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps   # what nightly CI runs; catches broken doc links
 cargo fmt --all
 prek run --all-files                          # typos + fmt + clippy
 prek install                                  # one-time git hook install
@@ -157,16 +161,18 @@ Rules for agents:
 
 `warn`-level lints cover cast lossiness (`cast_possible_truncation`,
 `cast_precision_loss`, `cast_sign_loss`, `cast_lossless`), `float_cmp`, and public-API
-docs (`missing_docs`, `missing_panics_doc`, `doc_markdown`, `unreachable_pub`).
+docs (`missing_docs`, `missing_panics_doc`, `missing_errors_doc`, `doc_markdown`,
+`unreachable_pub`), and `needless_pass_by_value`, among others; `Cargo.toml` is the full
+list.
 
 The lint config is a design constraint, not decoration: the error taxonomy in
 `DESIGN.md` §6 exists because every panic the old implementation had was a missing error
 variant. `.expect("No spawn room found.")` became `NoStartRoomMatched`.
 
 Clippy has no deny-level hits; a red run means you broke it. There is a backlog of
-warn-level ones (about 145, a third of them `needless_pass_by_value` on Bevy systems,
-which take `Res`/`Query` by value by design). Don't add to it: compare the warning count
-before and after your change.
+warn-level ones, the largest share `needless_pass_by_value` on Bevy systems (which take
+`Res`/`Query` by value by design). Don't add to it: compare
+`cargo clippy --all-targets 2>&1 | grep -c '^warning'` before and after your change.
 
 ## Assets
 
@@ -194,13 +200,13 @@ Rules:
 ## Conventions
 
 - Commit messages: Conventional Commits, `type(scope): Description`. Types in use:
-  `feat`, `fix`, `chore`. (Older commits are inconsistent about the colon; new ones
+  `feat`, `fix`, `docs`, `test`, `chore`. (Older commits are inconsistent about the colon; new ones
   should include it.)
 - `typos` runs over all text files and the repo is currently clean; keep it that way.
 - **Adding a room is an LDtk-editor task, not a code task.** Never add hardcoded room
   definitions to Rust. This is the project's central promise — see `DESIGN.md` §10,
   "Not a level editor."
-- `DESIGN.md` has a **Deferred** section (bounded mode, global invariants, door order,
-  spatial bounds, hot-reload) and a **Resolved during design** section (the reasoning
-  behind decisions already made, so it isn't re-derived mid-implementation). If your
-  work depends on something in Deferred, raise it — it is deferred, not decided.
+- **Undecided, on purpose:** bounded mode, global invariants, door order, spatial
+  bounds, hot-reload. If your work depends on one of them, raise it first; it is
+  deferred, not decided. (`DESIGN.md` has the reasoning, under **Deferred**, and the
+  reasoning behind decisions already made, under **Resolved during design**.)
