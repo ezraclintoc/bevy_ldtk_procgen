@@ -320,3 +320,38 @@ fn fixed_spawn_budget_caps_tiles_per_frame() {
     }
     assert_eq!(app.world().resource::<SpawnRate>().tiles_per_frame, BUDGET);
 }
+
+/// `with_max_rooms(max, CountBy::All)` is a ceiling on the whole Layout,
+/// start room included. The start room is placed outside the door loop, so
+/// it must still be counted toward the ceiling; a fresh dungeon whose first
+/// frame placed `max` rooms *after* the start room overshot by one.
+#[test]
+fn max_rooms_ceiling_counts_the_start_room() {
+    for max in [3, 8, 20] {
+        // A generation ring far wider than the dungeon can grow, so the
+        // ceiling, not the radius, is what stops it.
+        let mut app = headless_app(
+            GeneratorPlugin::new(MAP, 4000.0)
+                .with_seed(1234)
+                .with_max_rooms(max, CountBy::All),
+        );
+        // Loading finishes on wall-clock time, not a frame count, so wait for
+        // the first placement; the whole bounded dungeon is placed within a
+        // few frames of it (the ring covers it, the budget is 64 a frame).
+        let mut after_first = 0;
+        for _ in 0..5000 {
+            app.update();
+            if app.world().resource::<LayoutRes>().placed_count() > 0 {
+                after_first += 1;
+                if after_first == 30 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(after_first, 30, "with_max_rooms({max}) never placed a room");
+        let placed = app.world().resource::<LayoutRes>().placed_count();
+        // Exact, not `<=`: on this map and seed the ceiling binds, so an
+        // undershoot (say, the start room counted twice) is a bug too.
+        assert_eq!(placed, max, "with_max_rooms({max}) placed {placed} rooms");
+    }
+}

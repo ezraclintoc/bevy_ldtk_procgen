@@ -38,6 +38,10 @@ pub enum CountBy {
 /// makes its rule do nothing rather than fail the load. The dungeon-size
 /// ceiling is [`GeneratorPlugin::with_max_rooms`], not a field here.
 ///
+/// The start room is chosen by [`GeneratorPlugin::with_start`] alone, so these
+/// rules don't gate it, but it counts toward them like any other placement: a
+/// start room tagged `boss` uses up a `tag_max` of 1.
+///
 /// ```
 /// # use bevy_ldtk_procgen::prelude::*;
 /// let rules = WeightConfig {
@@ -52,6 +56,7 @@ pub enum CountBy {
 ///
 /// [`GeneratorPlugin::with_weight_config`]: crate::prelude::GeneratorPlugin::with_weight_config
 /// [`GeneratorPlugin::with_max_rooms`]: crate::prelude::GeneratorPlugin::with_max_rooms
+/// [`GeneratorPlugin::with_start`]: crate::prelude::GeneratorPlugin::with_start
 /// [`RoomWeights`]: crate::prelude::RoomWeights
 #[derive(Debug, Clone, Default)]
 pub struct WeightConfig {
